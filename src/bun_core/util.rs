@@ -2275,7 +2275,12 @@ pub fn os_entropy(bytes: &mut [u8]) -> bool {
 pub fn self_exe_path() -> crate::CrateResult<&'static ZStr> {
     static CELL: Once<crate::CrateResult<ZBox>> = Once::new();
     let r = CELL.get_or_init(|| {
-        let path = std::env::current_exe().map_err(|_| crate::CrateError::Unexpected)?;
+        let path = std::env::current_exe();
+        // `current_exe()` fails on FreeBSD once the executable was deleted or an
+        // upgrade has replaced it. The path that execve() used is still known.
+        #[cfg(target_os = "freebsd")]
+        let path = path.or_else(|_| exec_path_from_auxv());
+        let path = path.map_err(|_| crate::CrateError::Unexpected)?;
         // Symlink resolution: Rust's
         // `current_exe()` already resolves on Linux (`readlink /proc/self/exe`),
         // but on Darwin it returns the raw `_NSGetExecutablePath` result and on
@@ -2318,6 +2323,30 @@ pub fn self_exe_path() -> crate::CrateResult<&'static ZStr> {
         Ok(z) => Ok(z.as_zstr()),
         Err(e) => Err(*e),
     }
+}
+
+/// The path of the executable at the time of execve(), whether or not it still exists.
+#[cfg(target_os = "freebsd")]
+fn exec_path_from_auxv() -> std::io::Result<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: `buf` is writable for the length given.
+    let errno = unsafe {
+        libc::elf_aux_info(
+            libc::AT_EXECPATH,
+            buf.as_mut_ptr().cast(),
+            buf.len() as core::ffi::c_int,
+        )
+    };
+    if errno != 0 {
+        return Err(std::io::Error::from_raw_os_error(errno));
+    }
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    if len == 0 {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    buf.truncate(len);
+    Ok(std::ffi::OsString::from_vec(buf).into())
 }
 
 // ── get_thread_count ──────────────────────────────────────────────────────
