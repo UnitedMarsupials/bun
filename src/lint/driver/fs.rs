@@ -104,10 +104,11 @@ fn open_nonblocking(path: &[u8]) -> bun_sys::Result<File> {
     File::openat(Fd::cwd(), path, O::RDONLY | O::NONBLOCK, 0)
 }
 
-/// Returns whether `file`, which [`open_nonblocking`] opened at `path`, is a named pipe that no writer has open. FreeBSD
-/// needs the question: until a writer has closed the pipe, a read there waits for one instead of reporting the end. Such a
-/// writer is made here. If there is another one, its closing changes nothing.
-fn lacks_writer(file: &File, path: &[u8]) -> bool {
+/// Lets a read of `file`, which [`open_nonblocking`] opened at `path`, report the end if it is a named pipe that no writer
+/// has open. On FreeBSD a read waits instead, until a writer has closed the pipe. Such a writer is made here. If there is
+/// another one, its closing changes nothing. Returns whether there was none. The pipe can still have text then: a writer
+/// may have come and gone in the meantime.
+fn end_without_writer(file: &File, path: &[u8]) -> bool {
     let is_pipe =
         |found: bun_sys::Stat| bun_sys::kind_from_mode(found.st_mode as _) == EntryKind::NamedPipe;
     let polled = || bun_core::is_readable(file.handle());
@@ -153,9 +154,7 @@ pub(crate) fn read(path: &[u8]) -> bun_sys::Result<Vec<u8>> {
         file.read_to_end_into(&mut text)?;
         return Ok(text);
     }
-    if lacks_writer(&file, path) {
-        return Ok(Vec::new());
-    }
+    end_without_writer(&file, path);
     read_stream(&file)
 }
 
@@ -186,15 +185,14 @@ impl NamedPipes {
                 continue;
             }
             let cannot_read = |why: &[u8]| [b"cannot read ", &argument[..], b": ", why].concat();
-            let no_writer = || Err(cannot_read(b"nothing is writing to this pipe"));
-            if lacks_writer(&file, &path) {
-                return no_writer();
-            }
+            let lacked_writer = end_without_writer(&file, &path);
             // A pipe whose writer has closed it polls as hung up, so `<(true)` is an empty file and not an error.
-            let had_writer = || bun_core::is_readable(file.handle()) == bun_core::Pollable::Hup;
+            let had_writer = || {
+                !lacked_writer && bun_core::is_readable(file.handle()) == bun_core::Pollable::Hup
+            };
             match read_stream(&file) {
                 Ok(text) if text.is_empty() && !had_writer() => {
-                    return no_writer();
+                    return Err(cannot_read(b"nothing is writing to this pipe"));
                 }
                 Ok(text) => self.0.push((path, text)),
                 Err(error) => return Err(cannot_read(&describe(&error))),
