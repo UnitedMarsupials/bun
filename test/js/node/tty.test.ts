@@ -94,7 +94,7 @@ describe("ReadStream.prototype.setRawMode", () => {
   // Bun used to keep one process-wide mode + termios snapshot, which turned
   // `setRawMode(false)` on a never-raw stream into a real tcsetattr.
   test.skipIf(isWindows)("a second ReadStream's setRawMode does not disturb process.stdin", async () => {
-    const ICANON = process.platform === "darwin" ? 0x100 : 0x2;
+    const ICANON = process.platform === "darwin" || process.platform === "freebsd" ? 0x100 : 0x2;
     const ECHO = 0x8;
 
     const decoder = new TextDecoder();

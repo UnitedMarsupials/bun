@@ -289,7 +289,7 @@ describe("Bun.Terminal subprocess integration", () => {
 
   // termios c_lflag bit layout is platform-specific. These match sys/termios.h:
   // Linux uses the "System V" layout; Darwin/BSD share the "4.3BSD" layout.
-  const ICANON = process.platform === "darwin" ? 0x100 : 0x2;
+  const ICANON = process.platform === "darwin" || process.platform === "freebsd" ? 0x100 : 0x2;
   const ECHO = 0x8; // same on both
 
   // Regression: a Bun pipeline producer (stdout is a pipe, stdin/stderr are

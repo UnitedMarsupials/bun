@@ -310,7 +310,7 @@ describe("Bun.Terminal", () => {
     // any terminal was raw, setRawMode(true) on a second one returned success
     // without ever touching that terminal's own PTY.
     test.skipIf(isWindows)("each terminal keeps its own raw mode", async () => {
-      const ICANON = process.platform === "darwin" ? 0x100 : 0x2;
+      const ICANON = process.platform === "darwin" || process.platform === "freebsd" ? 0x100 : 0x2;
       const ECHO = 0x8;
       const isRaw = (terminal: Bun.Terminal) => (terminal.localFlags & (ICANON | ECHO)) === 0;
 
