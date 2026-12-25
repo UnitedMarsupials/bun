@@ -782,6 +782,16 @@ describe("bun pm cache unpack", () => {
     expect(code).toBe(0);
   });
 
+  test.concurrent("fails if a file is where the folder of a scope belongs", async () => {
+    using box = sandbox({ cache: { "@scope": "a file" } });
+    writeFileSync(box.at("some.pack"), packOf(pkg("@scope/new@1.0.0@@@1")));
+    const { out, err, code } = await bun(box, ["pm", "cache", "unpack", box.at("some.pack")]);
+    expect(err).toContain("error:");
+    expect(out).not.toContain("already cached");
+    expect(readFileSync(join(box.cache, "@scope"), "utf8")).toBe("a file");
+    expect(code).toBe(1);
+  });
+
   test.concurrent("doesn't read the packages that are already in the cache", async () => {
     using box = sandbox({ cache: populatedCache });
     // Garbage where the records of a cached package would be; a sound package after it.

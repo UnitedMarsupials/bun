@@ -772,7 +772,9 @@ fn rename_no_replace(from_dir: Fd, from: &ZStr, to_dir: Fd, to: &ZStr) -> sys::M
         {
             match sys::renameat(from_dir, from, to_dir, to) {
                 // `from` is a directory, and something else is at `to`.
-                Err(err) if err.get_errno() == E::ENOTDIR => return Ok(false),
+                Err(err) if err.get_errno() == E::ENOTDIR && sys::lstatat(to_dir, to).is_ok() => {
+                    return Ok(false);
+                }
                 result => result,
             }
         }
