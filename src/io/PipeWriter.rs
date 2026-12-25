@@ -195,7 +195,12 @@ impl PosixPipeWriter {
             Ok(size) if size > 0 && self.get_file_type().is_blocking() => size,
             _ => usize::MAX,
         };
-        Some(self.try_write(force_sync, &mut &buf[..buf.len().min(max_write)]))
+        let len = buf.len().min(max_write);
+        Some(match self.try_write(force_sync, &mut &buf[..len]) {
+            // All that was announced has been written, but not all of `buf`: poll again for the rest.
+            WriteResult::Wrote(wrote) if wrote < buf.len() => WriteResult::Pending(wrote),
+            result => result,
+        })
     }
 
     fn register_poll(&self) -> sys::Result<()> {
