@@ -58,10 +58,27 @@
 static inline int kevent64(int kq, const struct kevent64_s *changelist, int nchanges,
                            struct kevent64_s *eventlist, int nevents, unsigned int flags,
                            const struct timespec *timeout) {
-    /* KEVENT_FLAG_ERROR_EVENTS: Darwin restricts the eventlist to per-change
-     * errors. FreeBSD's kevent has no equivalent and would otherwise pop and
-     * lose unrelated ready events here. Registration paths only need syscall
-     * success, so suppress eventlist harvesting entirely. */
+    /* KEVENT_FLAG_ERROR_EVENTS: Darwin applies every change, and returns those that
+     * failed. FreeBSD's kevent stops at the first failure if there is no room to report
+     * it. EV_RECEIPT makes it answer each change, in order, and keeps it from popping
+     * and losing unrelated ready events. The answer has only EV_ERROR in its flags. */
+    struct kevent64_s receipts[4];
+    if ((flags & KEVENT_FLAG_ERROR_EVENTS) && nchanges <= nevents && nchanges <= 4) {
+        for (int i = 0; i < nchanges; i++) {
+            receipts[i] = changelist[i];
+            receipts[i].flags |= EV_RECEIPT;
+        }
+        int answered = kevent(kq, receipts, nchanges, receipts, nchanges, NULL);
+        int failed = 0;
+        for (int i = 0; i < answered; i++) {
+            if (receipts[i].data != 0) {
+                unsigned short change_flags = changelist[i].flags;
+                eventlist[failed] = receipts[i];
+                eventlist[failed++].flags |= change_flags;
+            }
+        }
+        return answered < 0 ? answered : failed;
+    }
     if (flags & KEVENT_FLAG_ERROR_EVENTS) {
         eventlist = NULL;
         nevents = 0;

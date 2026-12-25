@@ -880,7 +880,8 @@ struct us_internal_async *us_internal_create_async(struct us_loop_t *loop) {
         ret = kevent64(loop->fd, &event, 1, &event, 1, KEVENT_FLAG_ERROR_EVENTS, NULL);
     } while (IS_EINTR(ret));
 
-    if (UNLIKELY(ret == -1)) {
+    /* A change that failed is reported in the eventlist, and counted here. */
+    if (UNLIKELY(ret != 0)) {
         abort();
     }
 
