@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { bunEnv, bunExe, isASAN, isLinux, isMusl, isWindows, tempDir } from "harness";
+import { bunEnv, bunExe, isASAN, isFreeBSD, isLinux, isMusl, isWindows, tempDir } from "harness";
 import { join } from "node:path";
 import { locksEnvironment } from "./hardened";
 import { afterAll } from "./harness/default-timeout";
@@ -14,6 +14,13 @@ import { describe, test } from "./supported";
 
 // A sanitizer's run time defines sigaction() and signal() itself.
 const skipped = isWindows || isASAN || !compiler;
+const SIGBUS = isLinux ? 7 : 10;
+const SIGUSR2 = isLinux ? 12 : 31;
+const libc = isFreeBSD
+  ? "libc.so.7"
+  : isMusl
+    ? `libc.musl-${process.arch === "arm64" ? "aarch64" : "x86_64"}.so.1`
+    : "libc.so.6";
 if (!isWindows && !compiler)
   console.error("SKIPPED: " + import.meta.path + ": it needs a C compiler ($CC, cc, gcc or clang)");
 
@@ -133,7 +140,7 @@ ${names.map(name => `  ${name}: { args: [FFIType.i32], returns: FFIType.void },\
 // Every loop stands at the top level of the module. The signal is named by a constant where the program listens: under a name that the build
 // does not know it could listen for any event of `process`, and the build would hold what stands behind each of them.
 const program = `${open}${readers}const name = process.argv[3] as NodeJS.Signals;
-const signal = name === "SIGBUS" ? ${process.platform === "darwin" ? 10 : 7} : 11;
+const signal = name === "SIGBUS" ? ${SIGBUS} : 11;
 const listener = () => console.log("the listener hears", name);
 let caught = 0;
 for (let i = 0; i < 10; i++) try { readers[i & 3](); } catch (error) { if (error instanceof TypeError) caught++; }
@@ -150,9 +157,8 @@ for (let i = 0; i < 10; i++) try { readers[i & 3](); } catch (error) { if (error
 console.log("in the end", caught, "the library's handler ran", library.handler_calls(), "times");
 `;
 
-// SIGBUS, SIGSEGV and SIGUSR2 on Linux.
 const aLibraryBlocksSignals = `${open}for (const step of ["sighold_blocks", "sigblock_blocks", "sigsetmask_blocks"])
-  for (const signal of [7, 11, 12]) {
+  for (const signal of [${SIGBUS}, 11, ${SIGUSR2}]) {
     library[step](signal);
     console.log(step, signal, (library.blocked_signals() >> (signal - 1)) & 1);
   }
@@ -160,7 +166,7 @@ const aLibraryBlocksSignals = `${open}for (const step of ["sighold_blocks", "sig
 
 const aLibraryHearsSigsegv = `${open}library.sigaction_notes_blocked_signals(11);
 library.raise_it(11);
-for (const signal of [7, 11, 12]) console.log(signal, (library.blocked_in_handler() >> (signal - 1)) & 1);
+for (const signal of [${SIGBUS}, 11, ${SIGUSR2}]) console.log(signal, (library.blocked_in_handler() >> (signal - 1)) & 1);
 `;
 
 const libcByName = `import { dlopen, FFIType } from "bun:ffi";
@@ -374,12 +380,11 @@ describe.skipIf(skipped).concurrent("reading a property of null throws a TypeErr
     }
   }, 240_000);
 
-  test.skipIf(!isLinux)(
+  test.skipIf(!isLinux && !isFreeBSD)(
     "when the program calls signal() of the C library by its name",
     async () => {
       const directory = shared;
       const executable = await byName();
-      const libc = isMusl ? `libc.musl-${process.arch === "arm64" ? "aarch64" : "x86_64"}.so.1` : "libc.so.6";
       expect(await run([executable, libc], String(directory))).toEqual({
         stdout: "at first 10\nin the end 10\n",
         stderr: "",
@@ -405,7 +410,6 @@ describe.skipIf(skipped).concurrent("reading a property of null throws a TypeErr
         run([compiler!, "-w", "-o", "sender", "sender.c"], String(directory)),
       ]);
       expect(built).toMatchObject({ exitCode: 0 });
-      const libc = isMusl ? `libc.musl-${process.arch === "arm64" ? "aarch64" : "x86_64"}.so.1` : "libc.so.6";
       for (const [reads, ...command] of [
         [20, await table(), path, "SIGSEGV", "turn"],
         [20, await byName(), libc],
@@ -429,35 +433,44 @@ describe.skipIf(skipped).concurrent("reading a property of null throws a TypeErr
     120_000,
   );
 
-  test.skipIf(!isLinux)("and a library's handler runs with the signals blocked that it was set to block", async () => {
-    using directory = tempDir("aot-a-library-s-handler-blocks-signals", {
-      "main.ts": aLibraryHearsSigsegv,
-      "library.c": library,
-    });
-    const [executable, path] = await Promise.all([
-      build(String(directory), "main.ts"),
-      buildLibrary(String(directory)),
-    ]);
-    const expected = { stdout: "7 1\n11 1\n12 1\n", stderr: "", exitCode: 0, signalCode: null };
-    expect(await run([executable, path], String(directory))).toEqual(expected);
-    expect(await run([bunExe(), "main.ts", path], String(directory))).toEqual(expected);
-  });
+  test.skipIf(!isLinux && !isFreeBSD)(
+    "and a library's handler runs with the signals blocked that it was set to block",
+    async () => {
+      using directory = tempDir("aot-a-library-s-handler-blocks-signals", {
+        "main.ts": aLibraryHearsSigsegv,
+        "library.c": library,
+      });
+      const [executable, path] = await Promise.all([
+        build(String(directory), "main.ts"),
+        buildLibrary(String(directory)),
+      ]);
+      const expected = { stdout: `${SIGBUS} 1\n11 1\n${SIGUSR2} 1\n`, stderr: "", exitCode: 0, signalCode: null };
+      expect(await run([executable, path], String(directory))).toEqual(expected);
+      expect(await run([bunExe(), "main.ts", path], String(directory))).toEqual(expected);
+    },
+  );
 
-  test.skipIf(!isLinux)("and a library blocks every other signal, and without --aot these two as well", async () => {
-    using directory = tempDir("aot-a-library-blocks-signals", {
-      "main.ts": aLibraryBlocksSignals,
-      "library.c": library,
-    });
-    const [executable, path] = await Promise.all([
-      build(String(directory), "main.ts"),
-      buildLibrary(String(directory)),
-    ]);
-    const steps = ["sighold_blocks", "sigblock_blocks", "sigsetmask_blocks"];
-    const lines = (blocked: number) =>
-      steps.map(step => `${step} 7 ${blocked}\n${step} 11 ${blocked}\n${step} 12 1\n`).join("");
-    expect(await run([executable, path], String(directory))).toMatchObject({ stdout: lines(0), exitCode: 0 });
-    expect(await run([bunExe(), "main.ts", path], String(directory))).toMatchObject({ stdout: lines(1), exitCode: 0 });
-  });
+  test.skipIf(!isLinux && !isFreeBSD)(
+    "and a library blocks every other signal, and without --aot these two as well",
+    async () => {
+      using directory = tempDir("aot-a-library-blocks-signals", {
+        "main.ts": aLibraryBlocksSignals,
+        "library.c": library,
+      });
+      const [executable, path] = await Promise.all([
+        build(String(directory), "main.ts"),
+        buildLibrary(String(directory)),
+      ]);
+      const steps = ["sighold_blocks", "sigblock_blocks", "sigsetmask_blocks"];
+      const lines = (blocked: number) =>
+        steps.map(step => `${step} ${SIGBUS} ${blocked}\n${step} 11 ${blocked}\n${step} ${SIGUSR2} 1\n`).join("");
+      expect(await run([executable, path], String(directory))).toMatchObject({ stdout: lines(0), exitCode: 0 });
+      expect(await run([bunExe(), "main.ts", path], String(directory))).toMatchObject({
+        stdout: lines(1),
+        exitCode: 0,
+      });
+    },
+  );
 
   test.skipIf(!isLinux)(
     "and only then: a signal that a process sends while the program reads a property of an object is no TypeError",
