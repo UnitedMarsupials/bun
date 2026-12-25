@@ -10,6 +10,8 @@
 //!      - Linux: `prctl(PR_SET_PDEATHSIG, SIGKILL)`. Kernel-delivered, no
 //!        polling, no thread. Fires when the *thread* that forked us exits;
 //!        for the single-threaded shims this targets that distinction is moot.
+//!      - FreeBSD: `procctl(PROC_PDEATHSIG_CTL)`, the same for the *process*
+//!        that forked us.
 //!      - macOS: `EVFILT_PROC`/`NOTE_EXIT` on the original ppid, registered on
 //!        the existing event loop's kqueue via `bun.Async.FilePoll` (same
 //!        path Bun already uses to watch *child* process exits — see
@@ -32,7 +34,12 @@
 //! watchdog closes both gaps from Bun's side without requiring the shim to
 //! cooperate.
 
-#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "freebsd"
+))]
 use core::ffi::c_int;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -230,6 +237,25 @@ pub fn enable() {
             // Race: parent may have died between getppid() above and prctl()
             // taking effect. If so we've already been reparented and the kernel
             // will never deliver the signal — exit now.
+            if libc::getppid() != ppid {
+                kill_descendants();
+                libc::_exit(EXIT_CODE as c_int);
+            }
+        }
+        #[cfg(target_os = "freebsd")]
+        {
+            // Like PR_SET_PDEATHSIG, it lasts across exec and is cleared on fork.
+            let mut signal: c_int = libc::SIGKILL;
+            if libc::procctl(
+                libc::P_PID,
+                0,
+                libc::PROC_PDEATHSIG_CTL,
+                (&raw mut signal).cast(),
+            ) != 0
+            {
+                return;
+            }
+            // The same race as above.
             if libc::getppid() != ppid {
                 kill_descendants();
                 libc::_exit(EXIT_CODE as c_int);
