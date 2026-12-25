@@ -48,7 +48,8 @@ test("the link exports the functions of libc exactly where BunSignalActions.cpp 
   const condition = conditionOf("DEFINES_SIGNAL_FUNCTIONS_OF_LIBC");
   for (const target of targets) {
     const { asan, abi } = target;
-    expect({ ...target, exports: definesLibcFunctions({ asan, abi, linux: target.os === "linux" }) }).toEqual({
+    const config = { asan, abi, linux: target.os === "linux", freebsd: target.os === "freebsd" };
+    expect({ ...target, exports: definesLibcFunctions(config) }).toEqual({
       ...target,
       exports: evaluate(condition, target),
     });
@@ -56,5 +57,6 @@ test("the link exports the functions of libc exactly where BunSignalActions.cpp 
   expect(targets.filter(target => evaluate(condition, target))).toEqual([
     { asan: false, os: "linux", abi: "gnu" },
     { asan: false, os: "linux", abi: "musl" },
+    { asan: false, os: "freebsd", abi: undefined },
   ]);
 });
