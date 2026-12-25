@@ -574,6 +574,11 @@ pub(crate) unsafe fn discard(start: usize, size: usize) -> Purged {
                     || advise(start, size, libc::MADV_DONTNEED);
                 false
             }
+            target_os = "freebsd" => {
+                // Here `MADV_DONTNEED` keeps the contents, and the system would write them to swap.
+                _ = advise(start, size, libc::MADV_FREE);
+                false
+            }
             _ => advise(start, size, libc::MADV_DONTNEED) && IS_LINUX,
         }
     };

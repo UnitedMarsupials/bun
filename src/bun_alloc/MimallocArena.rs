@@ -112,19 +112,33 @@ fn discard_pages(start: usize, size: usize) {
     const ADVICE: core::ffi::c_int = libc::MADV_DONTNEED;
     #[cfg(target_os = "macos")]
     const ADVICE: core::ffi::c_int = libc::MADV_FREE_REUSABLE;
-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    // `MADV_DONTNEED` keeps the contents here.
+    #[cfg(target_os = "freebsd")]
+    const ADVICE: core::ffi::c_int = libc::MADV_FREE;
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "freebsd"
+    ))]
     // SAFETY: nothing reads the pages before writing to them. If the call fails, they do not change.
     unsafe {
         libc::madvise(start as *mut core::ffi::c_void, size, ADVICE);
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "freebsd"
+    )))]
     let _ = (start, size);
 }
 
 pub const CAN_DISCARD_PAGES: bool = cfg!(any(
     target_os = "linux",
     target_os = "android",
-    target_os = "macos"
+    target_os = "macos",
+    target_os = "freebsd"
 ));
 
 /// Returns the whole pages at `addresses` to the system, if it `CAN_DISCARD_PAGES`.
