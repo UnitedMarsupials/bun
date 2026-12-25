@@ -269,8 +269,10 @@ static bool sendTerminal(int terminal, int (&sockets)[2])
     memcpy(CMSG_DATA(header), &terminal, sizeof(int));
     if (sendmsg(sockets[1], &message, 0) == 1 && dup3(sockets[1], terminal, O_CLOEXEC) != -1)
         return true;
+    const int error = errno;
     close(sockets[0]);
     close(sockets[1]);
+    errno = error;
     return false;
 }
 
@@ -637,21 +639,24 @@ extern "C" ssize_t posix_spawn_bun(
     }
 #elif OS(FREEBSD)
     // As on Linux, the child may do the setup before exec. fork() would copy the page tables of the whole process.
+    // Without the hand-over the output might get lost, so its failure is one of the spawn.
     int terminalSockets[2];
-    const bool handsTerminalOver = request->pty_slave_fd >= 0 && sendTerminal(request->pty_slave_fd, terminalSockets);
-    child = vfork();
-    if (child == 0) {
-        // The descriptors are the child's own
-        close(errpipe[0]);
-        if (handsTerminalOver && !receiveTerminal(terminalSockets[0], request->pty_slave_fd))
-            return childFailed();
-        return startChild();
-    }
-    if (handsTerminalOver) {
-        const int vforkErrno = errno;
-        close(terminalSockets[0]);
-        close(terminalSockets[1]);
-        errno = vforkErrno;
+    const bool hasTerminal = request->pty_slave_fd >= 0;
+    if (!hasTerminal || sendTerminal(request->pty_slave_fd, terminalSockets)) {
+        child = vfork();
+        if (child == 0) {
+            // The descriptors are the child's own
+            close(errpipe[0]);
+            if (hasTerminal && !receiveTerminal(terminalSockets[0], request->pty_slave_fd))
+                return childFailed();
+            return startChild();
+        }
+        if (hasTerminal) {
+            const int vforkErrno = errno;
+            close(terminalSockets[0]);
+            close(terminalSockets[1]);
+            errno = vforkErrno;
+        }
     }
 #else
     // On macOS, we must use fork() because vfork() is more strictly enforced.
