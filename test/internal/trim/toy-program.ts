@@ -650,7 +650,7 @@ export async function run(
   env?: Record<string, string | undefined>,
 ): Promise<ProcessResult> {
   // A toy program whose feature was removed aborts, and CI's runner fails a test file beside which a core file appears.
-  const withoutCoreDump = isWindows ? cmd : ["/bin/sh", "-c", `ulimit -c 0 && exec "$@"`, "--", ...cmd];
+  const withoutCoreDump = isWindows ? cmd : ["/bin/sh", "-c", `ulimit -c 0 && exec "$@"`, "sh", ...cmd];
   const { stdout, stderr, exitCode } = await runCommand(withoutCoreDump, cwd, { ...bunEnv, ...env });
   return { stdout, stderr, exitCode };
 }

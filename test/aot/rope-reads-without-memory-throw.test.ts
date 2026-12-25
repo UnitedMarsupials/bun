@@ -39,7 +39,7 @@ try { r = forms[which](rope()); } catch (e) { r = "caught " + e.name; }
 console.log(which, r, effects, box.n, list.length, map.size, reader?.pos);
 `;
 
-const withLittleMemory = ["/bin/sh", "-c", `ulimit -d 900000; exec "$@"`, "--"];
+const withLittleMemory = ["/bin/sh", "-c", `ulimit -d 900000; exec "$@"`, "sh"];
 
 describe.skipIf(!isLinux || isASAN || isDebug)("out of memory comes at the read of a rope", () => {
   test("a compiled program has done what plain Bun has done", async () => {

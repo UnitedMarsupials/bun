@@ -218,7 +218,7 @@ export async function spawned(
           "/bin/sh",
           "-c",
           `${oomScoreAdjust}prlimit --pid $$ --core=1:1 2> /dev/null || ulimit -c 0; ulimit -t ${Math.ceil(seconds * 4)}; exec "$@"`,
-          "--",
+          "sh",
           ...cmd,
         ];
   await using child = Bun.spawn({

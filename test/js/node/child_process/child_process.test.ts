@@ -1592,7 +1592,7 @@ it.if(!isWindows)("spawnSync correctly reports signal codes", () => {
 
   // The child dies via SIG_DFL, which dumps core; the coredump upload CI lane
   // flags a leftover core file as a failure, so turn it off in a shell wrapper.
-  const { signal } = spawnSync("/bin/sh", ["-c", `ulimit -c 0 && exec "$@"`, "--", bunExe(), "-e", trapCode], {
+  const { signal } = spawnSync("/bin/sh", ["-c", `ulimit -c 0 && exec "$@"`, "sh", bunExe(), "-e", trapCode], {
     env: bunEnv,
   });
 

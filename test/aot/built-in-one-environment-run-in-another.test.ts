@@ -74,7 +74,7 @@ describe.concurrent("compile/aot/built in one environment, run in another", () =
       );
       const run = (cmd: string[], folder: string, program: string) =>
         spawned(
-          ["/bin/sh", "-c", `ulimit -c 0 && umask 077 && exec "$@"`, "--", ...cmd, "one", "two", "--flag"],
+          ["/bin/sh", "-c", `ulimit -c 0 && umask 077 && exec "$@"`, "sh", ...cmd, "one", "two", "--flag"],
           join(root, folder, "run"),
           {
             ...atTheRun,

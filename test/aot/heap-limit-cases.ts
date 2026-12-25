@@ -207,7 +207,7 @@ const withoutCoreDump = (cmd: string[]) =>
         "/bin/sh",
         "-c",
         `command -v prlimit > /dev/null 2>&1 && exec prlimit --core=1:1 "$@"; ulimit -c 0 && exec "$@"`,
-        "--",
+        "sh",
         ...cmd,
       ];
 
