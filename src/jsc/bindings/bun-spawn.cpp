@@ -21,6 +21,10 @@
 #include <sched.h>
 #endif
 
+#if OS(FREEBSD)
+#include <sys/syscall.h>
+#endif
+
 extern char** environ;
 
 #if OS(DARWIN)
@@ -81,6 +85,10 @@ static inline void closeRangeOrLoop(int start, int end, bool cloexec_only)
         return;
     }
     // Fallback for older kernels or when close_range fails
+#elif OS(FREEBSD)
+    if (close_range(start, end, cloexec_only ? CLOSE_RANGE_CLOEXEC : 0) == 0) {
+        return;
+    }
 #endif
     closeRangeLoop(start, end, cloexec_only);
 }
@@ -248,7 +256,7 @@ extern "C" ssize_t posix_spawn_bun(
     int res = 0, cs = 0;
 
 #if OS(DARWIN) || OS(FREEBSD)
-    // On macOS, we use fork() which requires a self-pipe trick to detect exec failures.
+    // On macOS, we use fork() which requires a self-pipe trick to detect exec failures. FreeBSD shares the code.
     // Create a pipe for child-to-parent error communication.
     // The write end has O_CLOEXEC so it's automatically closed on successful exec.
     // If exec fails, child writes errno to the pipe.
@@ -339,7 +347,12 @@ extern "C" ssize_t posix_spawn_bun(
             if (i == SIGSYS)
                 continue;
 #endif
+#if OS(FREEBSD)
+            // libthr's sigaction() keeps a table of the handlers, which this vfork child shares with the parent.
+            syscall(SYS_sigaction, i, &sa, nullptr);
+#else
             sigaction(i, &sa, 0);
+#endif
         }
 
 #if OS(LINUX)
@@ -564,6 +577,14 @@ extern "C" ssize_t posix_spawn_bun(
         if (child == 0) {
             return startChild();
         }
+    }
+#elif OS(FREEBSD)
+    // As on Linux, the child may do the setup before exec. fork() would copy the page tables of the whole process.
+    child = vfork();
+    if (child == 0) {
+        // The descriptors are the child's own
+        close(errpipe[0]);
+        return startChild();
     }
 #else
     // On macOS, we must use fork() because vfork() is more strictly enforced.
