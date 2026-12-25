@@ -161,7 +161,7 @@ describe.concurrent("the heap of ArrayBuffer bytes", () => {
     "sh",
     "-c",
     `ulimit -${kind} ${megabytes * 1024} && exec "$@"`,
-    "--",
+    "sh",
   ];
 
   // Once as it is, and once under a limit on address space.
@@ -315,7 +315,7 @@ describe.concurrent("the heap of ArrayBuffer bytes", () => {
       Bun.gc(true);
       console.log(JSON.stringify({ code, strings: strings.length }));
     `;
-    const before = [...underLimit(4 * 1024), "sh", "-c", 'ulimit -n 256 && exec "$@"', "--"];
+    const before = [...underLimit(4 * 1024), "sh", "-c", 'ulimit -n 256 && exec "$@"', "sh"];
     expect(await run(script, { before })).toEqual(prints({ code: "EMFILE", strings: 32 }));
   });
 

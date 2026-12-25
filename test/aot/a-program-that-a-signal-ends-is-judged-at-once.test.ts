@@ -33,7 +33,7 @@ test.skipIf(isWindows)("a command is started where the limit is nothing and may 
     `const { stdout, exitCode } = Bun.spawnSync(withoutCoreDump(withoutCoreDump(["echo", "started"])));`,
     `console.log(stdout.toString().trim(), exitCode);`,
   ].join("\n");
-  const cmd = ["/bin/sh", "-c", `ulimit -c 0 && exec "$@"`, "--", bunExe(), "-e", starts];
+  const cmd = ["/bin/sh", "-c", `ulimit -c 0 && exec "$@"`, "sh", bunExe(), "-e", starts];
   expect(await run(cmd, import.meta.dir, bunEnv)).toMatchObject({ stdout: "started 0\n", exitCode: 0 });
 });
 

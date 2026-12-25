@@ -629,7 +629,7 @@ test("raise ignoring panic handler does not trigger the panic handler", async ()
 // runner flags leaked core files as a hard failure. ulimit -c 0 in a shell
 // wrapper is inherited by the bun child (and by anything it spawns); every
 // user is isPosix-gated so /bin/sh is available.
-const noCoreCmd = (argv: string[]) => ["/bin/sh", "-c", `ulimit -c 0 && exec "$@"`, "--", ...argv];
+const noCoreCmd = (argv: string[]) => ["/bin/sh", "-c", `ulimit -c 0 && exec "$@"`, "sh", ...argv];
 
 // SIGABRT (libc abort(), mimalloc/glibc heap-corruption, std::terminate) and
 // SIGTRAP (WTF CRASH()/RELEASE_ASSERT, __builtin_trap() -> `brk` on aarch64)

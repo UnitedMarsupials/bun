@@ -91,7 +91,7 @@ function endGroup(pid: number) {
 
 async function spawned(cmd: string[], cwd: string, env: Record<string, string | undefined>, seconds: number, stdin?: string): Promise<Ran> {
   const child = Bun.spawn({
-    cmd: isWindows ? cmd : ["/bin/sh", "-c", `ulimit -c 0 && exec "$@"`, "--", ...cmd],
+    cmd: isWindows ? cmd : ["/bin/sh", "-c", `ulimit -c 0 && exec "$@"`, "sh", ...cmd],
     cwd,
     env,
     stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
@@ -115,7 +115,7 @@ export function inJail(jail: Jail, cmd: string[], { cwd, env, seconds, core }: {
   const pinned = core === undefined ? [] : ["taskset", "-c", core];
   if (jail === "none") return [...pinned, ...cmd];
   const ownProcessTree = ["unshare", "--user", "--map-current-user", "--pid", "--fork", "--kill-child=SIGKILL", "--mount-proc"];
-  const limited = [...pinned, "timeout", "--signal=KILL", String(seconds), ...ownProcessTree, "/bin/sh", "-c", `"$@"`, "--", ...cmd];
+  const limited = [...pinned, "timeout", "--signal=KILL", String(seconds), ...ownProcessTree, "/bin/sh", "-c", `"$@"`, "sh", ...cmd];
   if (jail === "a process tree of its own") return limited;
   const manager = jail === "a unit of the user's systemd" ? ["systemd-run", "--user"] : ["sudo", "-n", "systemd-run", `--uid=${userInfo().username}`];
   const properties = ["KillMode=control-group", "KillSignal=SIGKILL", "TimeoutStopSec=1", `RuntimeMaxSec=${seconds + 5}`, "MemoryMax=4G", "MemorySwapMax=0", "LimitCORE=0", "LogLevelMax=crit", "PrivateUsers=yes", "PrivateNetwork=yes"];

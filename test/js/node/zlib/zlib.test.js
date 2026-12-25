@@ -2056,7 +2056,7 @@ it.concurrent.skipIf(isWindows || !(isASAN || isDebug)).each([
       "/bin/sh",
       "-c",
       `ulimit -c 0 && exec "$@"`,
-      "--",
+      "sh",
       bunExe(),
       "-e",
       script,

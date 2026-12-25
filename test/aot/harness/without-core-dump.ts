@@ -16,7 +16,7 @@ function wordsInFront() {
   if (asked?.success) return (inFront = toAByte!);
   // Then the limit of all that it starts is nothing too. A shell would change nothing but the order of the environment, which it lays anew.
   if (ownLimitIsNothing()) return (inFront = []);
-  return (inFront = ["/bin/sh", "-c", `ulimit -c 0 2> /dev/null; exec "$@"`, "--"]);
+  return (inFront = ["/bin/sh", "-c", `ulimit -c 0 2> /dev/null; exec "$@"`, "sh"]);
 }
 function ownLimitIsNothing() {
   try {
