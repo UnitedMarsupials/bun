@@ -969,11 +969,18 @@ pub enum RenameMode {
 impl RenameMode {
     /// The `renameat2(2)` / `renameatx_np` flag.
     #[inline]
-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "freebsd"
+    ))]
     fn int(self) -> u32 {
         #[cfg(target_os = "macos")]
         let (exchange, no_replace) = (2, 4); // <sys/stdio.h>: RENAME_SWAP, RENAME_EXCL
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "freebsd")]
+        let (exchange, no_replace) = (2, 1); // <fcntl.h>: AT_RENAME_EXCHANGE, AT_RENAME_NOREPLACE
+        #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
         let (exchange, no_replace) = (libc::RENAME_EXCHANGE as u32, libc::RENAME_NOREPLACE as u32);
         match self {
             RenameMode::Normal => 0,
@@ -2354,8 +2361,26 @@ mod posix_impl {
         );
         Ok(())
     }
-    /// `renameat2(2)` (Linux) / `renameatx_np` (macOS). FreeBSD and any other
-    /// unix without an atomic-exchange rename get `ENOSYS` for any other mode than `Normal`.
+    #[cfg(target_os = "freebsd")]
+    type Renameat2 = unsafe extern "C" fn(
+        libc::c_int,
+        *const libc::c_char,
+        libc::c_int,
+        *const libc::c_char,
+        libc::c_uint,
+    ) -> libc::c_int;
+    /// Looked up, because Bun also runs on releases of FreeBSD whose libc does not have it.
+    #[cfg(target_os = "freebsd")]
+    static RENAMEAT2: std::sync::LazyLock<Option<Renameat2>> = std::sync::LazyLock::new(|| {
+        // SAFETY: the name is NUL-terminated, and the type is that of the function in <stdio.h>.
+        unsafe {
+            let address = libc::dlsym(libc::RTLD_DEFAULT, c"renameat2".as_ptr());
+            (!address.is_null())
+                .then(|| core::mem::transmute::<*mut libc::c_void, Renameat2>(address))
+        }
+    });
+    /// `renameat2(2)` (Linux, newer FreeBSD) / `renameatx_np` (macOS). An older FreeBSD and any
+    /// other unix without it get `ENOSYS` for any other mode than `Normal`.
     pub fn renameat2(
         from_dir: Fd,
         from: &ZStr,
@@ -2400,6 +2425,25 @@ mod posix_impl {
         }
         #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
         {
+            #[cfg(target_os = "freebsd")]
+            if let Some(function) = *RENAMEAT2 {
+                check_p!(
+                    // SAFETY: both dir fds are live (or AT_FDCWD); both `ZStr`s
+                    // are valid NUL-terminated C strings for the call's duration.
+                    unsafe {
+                        function(
+                            from_dir.native(),
+                            from.as_ptr().cast(),
+                            to_dir.native(),
+                            to.as_ptr().cast(),
+                            mode.int(),
+                        )
+                    },
+                    Tag::rename,
+                    from
+                );
+                return Ok(());
+            }
             if mode != RenameMode::Normal {
                 return Err(
                     Error::from_code_int(libc::ENOSYS, Tag::rename).with_path(from.as_bytes())
