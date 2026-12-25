@@ -1224,7 +1224,8 @@ fn spawn_maybe_sync(
     // FreeBSD does the opposite: the last close gives the reader a second to
     // take the output, but if another copy is still open when the session
     // leader exits, the kernel revokes the terminal and flushes it at once.
-    // So let go of ours now.
+    // So posix_spawn_bun() has handed our copy over to the child, and left a
+    // socket under its number: close that.
     // Existing terminals keep slave_fd for reuse.
     if let Some(terminal) = terminal_info.0.take() {
         terminal_js_value = terminal.to_js();

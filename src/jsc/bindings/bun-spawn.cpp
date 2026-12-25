@@ -20,6 +20,7 @@
 #endif
 
 #if OS(FREEBSD)
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #endif
 
@@ -243,6 +244,63 @@ static std::atomic<bool> clone3Unavailable{false};
 extern "C" __attribute__((weak)) void __asan_handle_vfork(void *sp);
 #endif
 
+#endif
+
+#if OS(FREEBSD)
+// When the leader of a session exits while anybody else has its terminal open,
+// the kernel revokes the terminal, with whatever output has not been read. If
+// nobody has, the last close waits for the reader. So the parent must not hold
+// a copy once the child runs: it puts its descriptor into a socket, from where
+// the child takes it. The parent's number then means an end of that socket,
+// until the owner of the number closes it.
+static bool sendTerminal(int terminal, int (&sockets)[2]) {
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == -1)
+    return false;
+  char byte = 0;
+  iovec data{&byte, 1};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+  msghdr message = {};
+  message.msg_iov = &data;
+  message.msg_iovlen = 1;
+  message.msg_control = control;
+  message.msg_controllen = sizeof(control);
+  cmsghdr *header = CMSG_FIRSTHDR(&message);
+  header->cmsg_level = SOL_SOCKET;
+  header->cmsg_type = SCM_RIGHTS;
+  header->cmsg_len = CMSG_LEN(sizeof(int));
+  memcpy(CMSG_DATA(header), &terminal, sizeof(int));
+  if (sendmsg(sockets[1], &message, 0) == 1 &&
+      dup3(sockets[1], terminal, O_CLOEXEC) != -1)
+    return true;
+  close(sockets[0]);
+  close(sockets[1]);
+  return false;
+}
+
+static bool receiveTerminal(int socket, int terminal) {
+  char byte;
+  iovec data{&byte, 1};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+  msghdr message = {};
+  message.msg_iov = &data;
+  message.msg_iovlen = 1;
+  message.msg_control = control;
+  message.msg_controllen = sizeof(control);
+  ssize_t received;
+  do {
+    received = recvmsg(socket, &message, MSG_CMSG_CLOEXEC);
+  } while (received == -1 && errno == EINTR);
+  if (received == -1)
+    return false;
+  cmsghdr *header = CMSG_FIRSTHDR(&message);
+  if (!header || header->cmsg_type != SCM_RIGHTS) {
+    errno = EBADMSG;
+    return false;
+  }
+  int descriptor;
+  memcpy(&descriptor, CMSG_DATA(header), sizeof(int));
+  return dup3(descriptor, terminal, O_CLOEXEC) != -1;
+}
 #endif
 
 extern "C" ssize_t posix_spawn_bun(int *pid, const char *path,
@@ -595,11 +653,24 @@ extern "C" ssize_t posix_spawn_bun(int *pid, const char *path,
 #elif OS(FREEBSD)
   // As on Linux, the child may do the setup before exec. fork() would copy the
   // page tables of the whole process.
+  int terminalSockets[2];
+  const bool handsTerminalOver =
+      request->pty_slave_fd >= 0 &&
+      sendTerminal(request->pty_slave_fd, terminalSockets);
   child = vfork();
   if (child == 0) {
     // The descriptors are the child's own
     close(errpipe[0]);
+    if (handsTerminalOver &&
+        !receiveTerminal(terminalSockets[0], request->pty_slave_fd))
+      return childFailed();
     return startChild();
+  }
+  if (handsTerminalOver) {
+    const int vforkErrno = errno;
+    close(terminalSockets[0]);
+    close(terminalSockets[1]);
+    errno = vforkErrno;
   }
 #else
   // On macOS, we must use fork() because vfork() is more strictly enforced.
