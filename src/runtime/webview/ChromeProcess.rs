@@ -185,6 +185,9 @@ impl ChromeProcess {
             return;
         }
         PID.store(0, Ordering::Relaxed);
+        // It crashed, for example. While it has children left, no other group can have this number.
+        #[cfg(target_os = "freebsd")]
+        bun_spawn::ffi::kill(-chrome.process.pid, libc::SIGKILL);
         let signo: i32 = status.signal().map_or(0, |signal| i32::from(signal.0));
         #[cfg(windows)]
         {
