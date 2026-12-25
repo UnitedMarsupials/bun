@@ -7672,8 +7672,9 @@ pub mod freebsd {
     pub use crate::safe_libc::copy_file_range;
     /// An empty object without a name.
     pub fn create_shared_memory() -> Option<super::Fd> {
-        // SAFETY: `SHM_ANON` stands in for a name and is not read.
-        let fd = unsafe { libc::shm_open(libc::SHM_ANON, libc::O_RDWR | libc::O_CLOEXEC, 0o600) };
+        // Not `shm_open`: what that makes does not grow, and a write behind its end writes 0 bytes.
+        // SAFETY: the name is a C string.
+        let fd = unsafe { libc::memfd_create(c"bun".as_ptr(), libc::MFD_CLOEXEC) };
         (fd >= 0).then(|| super::Fd::from_native(fd))
     }
 }
