@@ -1221,11 +1221,17 @@ fn spawn_maybe_sync(
 
     // Inline terminals keep slave_fd until on_process_exit (BSD kernels flush
     // pty output on last slave close; see Terminal::drain_and_close_slave_fd).
+    // FreeBSD does the opposite: the last close gives the reader a second to
+    // take the output, but if another copy is still open when the session
+    // leader exits, the kernel revokes the terminal and flushes it at once.
+    // So let go of ours now.
     // Existing terminals keep slave_fd for reuse.
     if let Some(terminal) = terminal_info.0.take() {
         terminal_js_value = terminal.to_js();
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "freebsd")))]
         terminal.mark_inline_spawned();
+        #[cfg(target_os = "freebsd")]
+        terminal.close_slave_fd();
         #[cfg(windows)]
         {
             // ConPTY has no slave fd; this just marks inline_spawned.
