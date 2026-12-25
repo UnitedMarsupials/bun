@@ -34,7 +34,7 @@ pub use error::{Error, Result};
 pub mod build_id;
 mod compiled_frames;
 #[cfg(all(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "freebsd"),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod fault_registers;
@@ -1174,7 +1174,7 @@ mod draft {
                     }
 
                     #[cfg(all(
-                        target_os = "linux",
+                        any(target_os = "linux", target_os = "freebsd"),
                         any(target_arch = "x86_64", target_arch = "aarch64")
                     ))]
                     if let TraceSeed::FaultOnStack { context, .. } = seed {
@@ -1515,11 +1515,14 @@ mod draft {
         ARCH_DISPLAY_STRING,
     );
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     type MContext = libc::mcontext_t;
     #[cfg(target_os = "macos")]
     type MContext = libc::__darwin_mcontext64;
-    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))
+    ))]
     type MContext = core::convert::Infallible;
 
     /// The registers that the kernel saved for a signal handler. Not a `&ucontext_t`: libc's is longer than the kernel's.
@@ -1535,13 +1538,13 @@ mod draft {
         /// `ctx` is the third argument of a signal handler, which does not return during `'a`.
         pub(crate) unsafe fn new(ctx: *mut c_void) -> Option<Self> {
             let uc = ctx.cast::<libc::ucontext_t>().cast_const();
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             // SAFETY: fn contract.
             let mc = Some(unsafe { &(*uc).uc_mcontext });
             #[cfg(target_os = "macos")]
             // SAFETY: fn contract.
             let mc = unsafe { (*uc).uc_mcontext.as_ref() };
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]
             let mc = {
                 let _ = uc;
                 None
@@ -1577,7 +1580,16 @@ mod draft {
                 let ss = &mc.__ss;
                 (ss.__pc as usize, ss.__fp as usize, ss.__sp as usize)
             }
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(all(target_os = "freebsd", target_arch = "x86_64"))]
+            {
+                (mc.mc_rip as usize, mc.mc_rbp as usize, mc.mc_rsp as usize)
+            }
+            #[cfg(all(target_os = "freebsd", target_arch = "aarch64"))]
+            {
+                let gp = &mc.mc_gpregs;
+                (gp.gp_elr as usize, gp.gp_x[29] as usize, gp.gp_sp as usize)
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]
             match *mc {}
         }
     }
@@ -1593,7 +1605,14 @@ mod draft {
         {
             Some(context.mcontext().__ss.__lr as usize)
         }
-        #[cfg(not(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64")))]
+        #[cfg(all(target_os = "freebsd", target_arch = "aarch64"))]
+        {
+            Some(context.mcontext().mc_gpregs.gp_lr as usize)
+        }
+        #[cfg(not(all(
+            any(target_os = "linux", target_os = "macos", target_os = "freebsd"),
+            target_arch = "aarch64"
+        )))]
         {
             let _ = context;
             None
@@ -1634,6 +1653,8 @@ mod draft {
             }
             libc::SIGILL if cfg!(target_arch = "aarch64") => pc,
             libc::SIGSEGV if code == SI_KERNEL => pc,
+            // What FreeBSD says of `hlt`.
+            libc::SIGBUS if cfg!(all(target_os = "freebsd", target_arch = "x86_64")) => pc,
             _ => None,
         };
         if let Some(entered) = entered

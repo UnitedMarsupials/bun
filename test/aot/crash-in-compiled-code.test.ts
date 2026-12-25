@@ -2,7 +2,7 @@
 // is enough to tell the build, the function and the line, and every compiled caller is there. The faults are planted: a copy of
 // the executable gets a load from a low address written over its code.
 import { expect } from "bun:test";
-import { bunEnv, bunExe, isASAN, isLinux, isMacOS, isWindows, tempDir } from "harness";
+import { bunEnv, bunExe, isASAN, isFreeBSD, isLinux, isMacOS, isWindows, tempDir } from "harness";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { locksEnvironment } from "./hardened";
@@ -157,7 +157,7 @@ const framesOf = (text: string) =>
   [...text.matchAll(/^ +at (?:(.*) \()?\.\/(.*?)\)?$/gm)].map(([, name, place]) => `${name ?? ""} ${place}`);
 
 // The planted bytes are x64's, the symbol table is ELF's, and in a Bun built with AddressSanitizer its handler answers, not Bun's.
-describe.skipIf(!isLinux || process.arch !== "x64" || isASAN)("a planted fault", () => {
+describe.skipIf((!isLinux && !isFreeBSD) || process.arch !== "x64" || isASAN)("a planted fault", () => {
   async function build(cwd: string) {
     const built = await run(
       [bunExe(), "build", "--compile", "--aot", "--aot-symbols", "app.ts", "--outfile", "app"],
@@ -501,7 +501,7 @@ test("a crash in what the test file imports", () => {
 };
 
 // It needs nothing that a hardened build refuses.
-test.skipIf(!isLinux || isASAN)(
+test.skipIf((!isLinux && !isFreeBSD) || isASAN)(
   "in an executable: the function that faults and all its callers, in their order",
   async () => {
     using dir = tempDir("aot-crash-in-an-executable", {
@@ -540,7 +540,7 @@ console.log(below());
 );
 
 // A hardened build runs no compiled code but an executable's own, so it has no such test run.
-test.skipIf(!isLinux || isASAN || !without("hardened build"))(
+test.skipIf((!isLinux && !isFreeBSD) || isASAN || !without("hardened build"))(
   "in a test run: the frames of the test file and of what it imports, in their order",
   async () => {
     using dir = tempDir("aot-crash-in-a-test-run", filesOfTestRun);
