@@ -1809,10 +1809,33 @@ mod posix_impl {
         // `open()` is `openat(.cwd(), ..)` on every POSIX target
         // ("this is what open() does anyway"): `openat(AT_FDCWD, ..)` on
         // Linux/FreeBSD, `openat$NOCANCEL(AT_FDCWD, ..)` on Darwin.
-        openat(Fd::cwd(), path, flags, mode)
+        // `fs.open()` calls this: as in Node, its errors are those of the kernel.
+        openat_with_errors_of_kernel(Fd::cwd(), path, flags, mode)
     }
     /// Always `O_CLOEXEC`. A child gets a descriptor only through the spawn path.
     pub fn openat(dir: impl AsFd, path: &ZStr, flags: i32, mode: Mode) -> Maybe<Fd> {
+        let result = openat_with_errors_of_kernel(dir, path, flags, mode);
+        // For a symlink that `O_NOFOLLOW` does not follow, FreeBSD says `EMLINK`. The callers know the errors of Linux.
+        #[cfg(target_os = "freebsd")]
+        let result = result.map_err(|error| {
+            if flags & O::NOFOLLOW == 0 || error.get_errno() != E::EMLINK {
+                return error;
+            }
+            let errno = if flags & O::DIRECTORY != 0 {
+                E::ENOTDIR
+            } else {
+                E::ELOOP
+            };
+            Error::from_code(errno, Tag::open).with_path(path.as_bytes())
+        });
+        result
+    }
+    fn openat_with_errors_of_kernel(
+        dir: impl AsFd,
+        path: &ZStr,
+        flags: i32,
+        mode: Mode,
+    ) -> Maybe<Fd> {
         let dir = dir.as_fd();
         let flags = flags | O::CLOEXEC;
         #[cfg(any(target_os = "linux", target_os = "android"))]
