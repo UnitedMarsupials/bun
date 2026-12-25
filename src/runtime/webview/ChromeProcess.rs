@@ -83,6 +83,8 @@ static GENERATION: AtomicU32 = AtomicU32::new(0);
 /// renderer/gpu/utility children (the "process model" zygote tree) — tracked
 /// by Chrome's own ProcessSingleton, they exit when the browser process
 /// dies. SIGKILL here takes the browser process, the zygote tree follows.
+/// Not on FreeBSD: there the children live on, some of them spinning, and the
+/// signal goes to the process group that Chrome was started in.
 /// The C++ side doesn't touch JS state; EVFILT_PROC → Bun__Chrome__died →
 /// rejectAllAndMarkDead handles promise rejection on the next loop tick.
 #[unsafe(no_mangle)]
@@ -91,7 +93,9 @@ extern "C" fn Bun__Chrome__kill() {
     if pid == 0 {
         return;
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "freebsd")]
+    bun_spawn::ffi::kill(-pid, libc::SIGKILL);
+    #[cfg(all(unix, not(target_os = "freebsd")))]
     bun_spawn::ffi::kill(pid, libc::SIGKILL);
     #[cfg(windows)]
     {
@@ -124,6 +128,8 @@ extern "C" fn Bun__Chrome__retire() {
             GENERATION.fetch_add(1, Ordering::Relaxed);
             chrome.pipes.close();
         }
+        #[cfg(target_os = "freebsd")]
+        bun_spawn::ffi::kill(-chrome.process.pid, libc::SIGKILL);
         let _ = chrome.process.kill(9);
     });
 }
@@ -179,6 +185,9 @@ impl ChromeProcess {
             return;
         }
         PID.store(0, Ordering::Relaxed);
+        // It crashed, for example. While it has children left, no other group can have this number.
+        #[cfg(target_os = "freebsd")]
+        bun_spawn::ffi::kill(-chrome.process.pid, libc::SIGKILL);
         let signo: i32 = status.signal().map_or(0, |signal| i32::from(signal.0));
         #[cfg(windows)]
         {
@@ -551,6 +560,8 @@ fn spawn(
             },
             extra_fds: child_ends.fds(), // dup2'd to child fd 3 and 4, in order
             argv0: argv.first(),
+            #[cfg(unix)]
+            new_process_group: cfg!(target_os = "freebsd"), // see Bun__Chrome__kill
             ..SpawnOptions::default()
         };
 
