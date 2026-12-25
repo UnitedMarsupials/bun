@@ -921,6 +921,15 @@ describe("writeFile with a preallocate-sized buffer", () => {
 });
 
 describe("copyFileSync", () => {
+  it("leaves a file that is copied to itself as it is", async () => {
+    using dir = tempDir("copyfile-itself", { "file": "hello" });
+    const file = join(String(dir), "file");
+    copyFileSync(file, file);
+    await promisify(fs.copyFile)(file, file);
+    await fs.promises.copyFile(file, file);
+    expect(readFileSync(file, "utf-8")).toBe("hello");
+  });
+
   it("should work for files < 128 KB", () => {
     const tempdir = tmpdirTestMkdir();
 

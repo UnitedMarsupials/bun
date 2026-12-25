@@ -4997,16 +4997,11 @@ impl NodeFS {
             let dest_fd = dest_file.fd();
 
             // Don't O_TRUNC at open: if src and dest resolve to the same
-            // inode, that would zero the file before the first read. Match
-            // Node by checking inodes after both are open and refusing.
+            // inode, that would zero the file before the first read. Like
+            // libuv, leave such a file alone and report success.
             if let Ok(dst_stat) = sys::fstat(dest_fd) {
                 if stat_.st_ino == dst_stat.st_ino && stat_.st_dev == dst_stat.st_dev {
-                    return Err(sys::Error {
-                        errno: SystemErrno::EINVAL as _,
-                        syscall: sys::Tag::copyfile,
-                        path: args.src.slice().into(),
-                        ..Default::default()
-                    });
+                    return Ok(());
                 }
             }
             let _ = sys::ftruncate(dest_fd, 0);
