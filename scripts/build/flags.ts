@@ -1832,14 +1832,17 @@ export function versionScriptPath(cfg: Pick<Config, "cwd" | "freebsd">): string 
   return join(cfg.cwd, "src", cfg.freebsd ? "linker-freebsd.lds" : "linker.lds");
 }
 
-/** Whether BunSignalActions.cpp defines functions of libc: on glibc and musl. A sanitizer's run time defines them itself. */
-export function definesLibcFunctions(cfg: Pick<Config, "linux" | "abi" | "asan">): boolean {
-  return cfg.linux && cfg.abi !== "android" && !cfg.asan;
+/** Whether BunSignalActions.cpp defines functions of libc: on glibc, musl and FreeBSD. A sanitizer's run time defines them itself. */
+export function definesLibcFunctions(cfg: Pick<Config, "linux" | "freebsd" | "abi" | "asan">): boolean {
+  return (cfg.linux || cfg.freebsd) && cfg.abi !== "android" && !cfg.asan;
 }
 
-/** A second, anonymous version script: the names in it are exported without a version. */
-export function libcFunctionsScriptPath(cfg: Pick<Config, "cwd">): string {
-  return join(cfg.cwd, "src", "libc-functions.lds");
+/**
+ * A second, anonymous version script: the names in it are exported without a version. FreeBSD's leaves out the functions that
+ * its libc does not have, which lld would reject as undefined.
+ */
+export function libcFunctionsScriptPath(cfg: Pick<Config, "cwd" | "freebsd">): string {
+  return join(cfg.cwd, "src", cfg.freebsd ? "libc-functions-freebsd.lds" : "libc-functions.lds");
 }
 
 /** pac-ret and BTI: in C, C++, Rust and WebKit, or in none. */

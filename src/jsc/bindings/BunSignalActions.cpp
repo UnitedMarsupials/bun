@@ -25,12 +25,19 @@
 #include <JavaScriptCore/AOTImage.h>
 #endif
 
-// With glibc and musl the executable defines the functions of libc that set a signal's action or block it, so that a library's
-// call arrives here. A sanitizer's run time defines them itself.
-#if HANDLES_ACCESS_FAULTS_BY_SIGNAL && OS(LINUX) && !OS(ANDROID) && !ASAN_ENABLED
+// With glibc, musl and FreeBSD's libc the executable defines the functions of libc that set a signal's action or block it, so that
+// a library's call arrives here. A sanitizer's run time defines them itself.
+#if HANDLES_ACCESS_FAULTS_BY_SIGNAL && !OS(ANDROID) && !ASAN_ENABLED
 #define DEFINES_SIGNAL_FUNCTIONS_OF_LIBC 1
 #else
 #define DEFINES_SIGNAL_FUNCTIONS_OF_LIBC 0
+#endif
+
+// FreeBSD's libc has neither bsd_signal() nor the two of System V.
+#if OS(LINUX)
+#define DEFINES_SYSV_SIGNAL 1
+#else
+#define DEFINES_SYSV_SIGNAL 0
 #endif
 
 namespace Bun {
@@ -42,9 +49,11 @@ using SignalHandler = void (*)(int);
 enum class LibcFunction : uint8_t {
     Sigaction,
     Signal,
+#if DEFINES_SYSV_SIGNAL
     BsdSignal,
     SysvSignal,
     UnderscoredSysvSignal,
+#endif
     Sigset,
     Sigignore,
     PthreadSigmask,
@@ -53,7 +62,22 @@ enum class LibcFunction : uint8_t {
     Sigblock,
     Sigsetmask,
 };
-static constexpr const char* namesOfLibcFunctions[] = { "sigaction", "signal", "bsd_signal", "sysv_signal", "__sysv_signal", "sigset", "sigignore", "pthread_sigmask", "sigprocmask", "sighold", "sigblock", "sigsetmask" };
+static constexpr const char* namesOfLibcFunctions[] = {
+    "sigaction",
+    "signal",
+#if DEFINES_SYSV_SIGNAL
+    "bsd_signal",
+    "sysv_signal",
+    "__sysv_signal",
+#endif
+    "sigset",
+    "sigignore",
+    "pthread_sigmask",
+    "sigprocmask",
+    "sighold",
+    "sigblock",
+    "sigsetmask",
+};
 static constexpr size_t numberOfLibcFunctions = std::size(namesOfLibcFunctions);
 static constinit std::atomic<void*> nextDefinitions[numberOfLibcFunctions];
 
@@ -425,6 +449,7 @@ static void reinstallCrashHandlerForAbort()
 
 #if DEFINES_SIGNAL_FUNCTIONS_OF_LIBC
 
+#if DEFINES_SYSV_SIGNAL
 static SignalHandler setSysvSignalHandler(int signalNumber, SignalHandler handler)
 {
     AccessFaultSignal* signal = findAccessFaultSignalOfCompiledCode(signalNumber);
@@ -432,6 +457,7 @@ static SignalHandler setSysvSignalHandler(int signalNumber, SignalHandler handle
         return findNextDefinition<SignalHandler(int, SignalHandler)>(LibcFunction::UnderscoredSysvSignal)(signalNumber, handler);
     return setHandlerBehindCompiledCode(signalNumber, *signal, handler, SA_RESETHAND | SA_NODEFER);
 }
+#endif
 
 static SignalHandler setSignalDisposition(int signalNumber, SignalHandler disposition)
 {
@@ -510,9 +536,11 @@ static int setSignalMaskBits(int bits)
 static void* const replacementsOfLibcFunctions[numberOfLibcFunctions] = {
     reinterpret_cast<void*>(setSignalAction),
     reinterpret_cast<void*>(setSignalHandler),
+#if DEFINES_SYSV_SIGNAL
     reinterpret_cast<void*>(setSignalHandler),
     reinterpret_cast<void*>(setSysvSignalHandler),
     reinterpret_cast<void*>(setSysvSignalHandler),
+#endif
     reinterpret_cast<void*>(setSignalDisposition),
     reinterpret_cast<void*>(ignoreSignal),
     reinterpret_cast<void*>(setSignalMask<LibcFunction::PthreadSigmask>),
@@ -560,6 +588,7 @@ CALLER_CHECKING_LIBC_FUNCTION Bun::SignalHandler signal(int signalNumber, Bun::S
     return Bun::setSignalHandler(signalNumber, handler);
 }
 
+#if DEFINES_SYSV_SIGNAL
 LIBC_FUNCTION Bun::SignalHandler bsd_signal(int signalNumber, Bun::SignalHandler handler) LIBC_THROW
 {
     return Bun::setSignalHandler(signalNumber, handler);
@@ -574,6 +603,7 @@ LIBC_FUNCTION Bun::SignalHandler __sysv_signal(int signalNumber, Bun::SignalHand
 {
     return Bun::setSysvSignalHandler(signalNumber, handler);
 }
+#endif
 
 LIBC_FUNCTION Bun::SignalHandler sigset(int signalNumber, Bun::SignalHandler disposition) LIBC_THROW
 {
