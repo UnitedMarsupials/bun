@@ -763,9 +763,11 @@ int us_socket_get_error(us_socket_r s);
 /* A writable event's write made zero progress: does that prove the peer is
  * gone? On epoll/kqueue a writable event implies real send-buffer space, so
  * no progress means the send itself failed (EPIPE/ECONNRESET folded to 0) and
- * the answer is always yes. The IOCP backend's completion model can deliver
+ * the answer is always yes. FreeBSD's kqueue is the exception: it delivers an
+ * EV_ONESHOT event as it was recorded, and a later write may have taken the
+ * space since then. The IOCP backend's completion model can deliver
  * a writable completion for space the same loop iteration already refilled,
- * making a stall there routine backpressure, so it asks the kernel
+ * making a stall there routine backpressure, so both ask the kernel
  * (SO_ERROR, then a zero-byte send probe). */
 int us_socket_stalled_write_means_peer_gone(us_socket_r s);
 /* A running count of the bytes TCP has delivered to the peer (Linux: tcpi_bytes_acked, macOS: tcpi_txbytes).

@@ -502,7 +502,9 @@ int us_socket_get_error(struct us_socket_t *s) {
 }
 
 /* See libusockets.h: whether a zero-progress write on a writable event proves
- * the peer is gone. Only the IOCP backend has to ask the kernel. */
+ * the peer is gone. The IOCP backend has to ask the kernel, and so has FreeBSD: its
+ * kqueue delivers an EV_ONESHOT event as it was recorded, without looking again. If
+ * we wrote more in the meantime, the socket is full, and the peer is well. */
 int us_socket_stalled_write_means_peer_gone(struct us_socket_t *s) {
 #ifdef LIBUS_USE_IOCP
     if (us_socket_is_closed(s) || us_socket_get_error(s) != 0) {
@@ -516,6 +518,12 @@ int us_socket_stalled_write_means_peer_gone(struct us_socket_t *s) {
     int err = WSAGetLastError();
     /* WSAESHUTDOWN means our own shutdown(SD_SEND) ran, not a peer reset. */
     return err != WSAEWOULDBLOCK && err != WSAESHUTDOWN;
+#elif defined(__FreeBSD__)
+    if (us_socket_is_closed(s) || us_socket_get_error(s) != 0) {
+        return 1;
+    }
+    /* The failed write may have taken the error with it, but a dead socket refuses this one, too. */
+    return send(us_poll_fd(&s->p), "", 0, MSG_DONTWAIT | MSG_NOSIGNAL) == -1 && errno != EAGAIN;
 #else
     return 1;
 #endif
