@@ -61,7 +61,8 @@ pub enum SystemErrno {
     ENOPROTOOPT = 42,
     EPROTONOSUPPORT = 43,
     ESOCKTNOSUPPORT = 44,
-    EOPNOTSUPP = 45,
+    /// `EOPNOTSUPP` has the same value. libuv, and so Node, calls it `ENOTSUP`.
+    ENOTSUP = 45,
     EPFNOSUPPORT = 46,
     EAFNOSUPPORT = 47,
     EADDRINUSE = 48,
@@ -122,15 +123,15 @@ impl SystemErrno {
     #[cfg(test)]
     pub(crate) const MAX: u16 = 99;
 
-    /// On FreeBSD `ENOTSUP` is not a distinct errno; libc aliases it to
-    /// `EOPNOTSUPP` (45). Provide the alias so cross-platform call sites that
-    /// match `ENOTSUP` compile.
-    pub const ENOTSUP: SystemErrno = SystemErrno::EOPNOTSUPP;
+    /// On FreeBSD `EOPNOTSUPP` and `ENOTSUP` share value 45; the enum defines
+    /// only `ENOTSUP`. Provide this alias so cross-platform call sites
+    /// compile against one name.
+    pub const EOPNOTSUPP: SystemErrno = SystemErrno::ENOTSUP;
 }
 
 pub mod uv_e {
     // Native `SystemErrno::$e as i32`; libuv-synthetic fallback for codes
-    // FreeBSD lacks (ECHARSET / ENONET / ENOTSUP / EREMOTEIO / ENODATA / EUNATCH).
+    // FreeBSD lacks (ECHARSET / ENONET / EREMOTEIO / ENODATA / EUNATCH).
     macro_rules! __v {
         (CHARSET,  $e:tt, $uv:tt) => {
             -crate::uv::$uv
@@ -138,14 +139,12 @@ pub mod uv_e {
         (NONET,    $e:tt, $uv:tt) => {
             -crate::uv::$uv
         };
-        (NOTSUP,   $e:tt, $uv:tt) => {
-            -crate::uv::$uv
-        };
         (REMOTEIO, $e:tt, $uv:tt) => {
             -crate::uv::$uv
         };
+        // The number that libc++'s <errno.h> makes up, which C++ code (process.binding("uv"), Node) sees.
         (NODATA,   $e:tt, $uv:tt) => {
-            -crate::uv::$uv
+            9919
         };
         (UNATCH,   $e:tt, $uv:tt) => {
             -crate::uv::$uv

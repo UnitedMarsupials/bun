@@ -30,7 +30,7 @@ function listenException(err, address: string | null, port?: number) {
   let code = err?.code;
   if (address === null) {
     // https://github.com/nodejs/node/blob/v26.5.0/lib/net.js#L2063-L2070
-    if (code === "EBADF" || code === "ENOTSOCK" || code === "EOPNOTSUPP") code = "EINVAL";
+    if (code === "EBADF" || code === "ENOTSOCK" || code === "EOPNOTSUPP" || code === "ENOTSUP") code = "EINVAL";
   } else if (port === -1) {
     // https://github.com/libuv/libuv/blob/v1.51.0/src/unix/pipe.c#L58-L128
     if (code === "ENAMETOOLONG") code = "EINVAL";

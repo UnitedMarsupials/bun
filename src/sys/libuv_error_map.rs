@@ -69,11 +69,7 @@ const fn build_libuv_error_map() -> EnumMap<SystemErrno, &'static str> {
     arr[SystemErrno::ENOTDIR as usize] = "not a directory";
     arr[SystemErrno::ENOTEMPTY as usize] = "directory not empty";
     arr[SystemErrno::ENOTSOCK as usize] = "socket operation on non-socket";
-    // FreeBSD has no real `ENOTSUP` variant (it aliases `EOPNOTSUPP` via an associated const).
-    #[cfg(not(target_os = "freebsd"))]
-    {
-        arr[SystemErrno::ENOTSUP as usize] = "operation not supported on socket";
-    }
+    arr[SystemErrno::ENOTSUP as usize] = "operation not supported on socket";
     arr[SystemErrno::EOVERFLOW as usize] = "value too large for defined data type";
     arr[SystemErrno::EPERM as usize] = "operation not permitted";
     arr[SystemErrno::EPIPE as usize] = "broken pipe";
