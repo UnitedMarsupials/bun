@@ -211,7 +211,9 @@ pub(crate) fn is_own_stop(
     address: usize,
     pc: usize,
 ) -> bool {
-    let is_raised = !cfg!(target_os = "macos") && code > 0;
+    // FreeBSD's codes of a signal that was sent are positive as well, from SI_USER (0x10001) on.
+    let is_raised =
+        !cfg!(target_os = "macos") && code > 0 && !(cfg!(target_os = "freebsd") && code > 0x10000);
     if signal != libc::SIGTRAP && signal != libc::SIGILL {
         return (pc == address || is_raised) && removed_feature_entered(pc).is_some();
     }

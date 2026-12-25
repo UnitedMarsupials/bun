@@ -199,7 +199,7 @@ fn report_what_the_sanitizer_leaves() {
             write!(writer, "Signal {signal} was sent by process {sender}.\n")
         };
         #[cfg(all(
-            target_os = "linux",
+            any(target_os = "linux", target_os = "freebsd"),
             any(target_arch = "x86_64", target_arch = "aarch64")
         ))]
         if is_raised_by_instruction

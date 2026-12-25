@@ -33,7 +33,7 @@ const END_OF_ADDRESSES: usize = if cfg!(target_arch = "x86_64") {
 };
 const REACH_OF_STACK: usize = 1 << 20;
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn read(machine: &libc::mcontext_t) -> ([usize; NAMES.len()], usize, usize) {
     const INDICES: [libc::c_int; NAMES.len()] = [
         libc::REG_RAX,
@@ -57,7 +57,46 @@ fn read(machine: &libc::mcontext_t) -> ([usize; NAMES.len()], usize, usize) {
     (INDICES.map(of), of(libc::REG_RIP), of(libc::REG_RSP))
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_os = "freebsd", target_arch = "x86_64"))]
+fn read(machine: &libc::mcontext_t) -> ([usize; NAMES.len()], usize, usize) {
+    let registers = [
+        machine.mc_rax,
+        machine.mc_rbx,
+        machine.mc_rcx,
+        machine.mc_rdx,
+        machine.mc_rsi,
+        machine.mc_rdi,
+        machine.mc_rbp,
+        machine.mc_rsp,
+        machine.mc_r8,
+        machine.mc_r9,
+        machine.mc_r10,
+        machine.mc_r11,
+        machine.mc_r12,
+        machine.mc_r13,
+        machine.mc_r14,
+        machine.mc_r15,
+    ];
+    (
+        registers.map(|register| register as usize),
+        machine.mc_rip as usize,
+        machine.mc_rsp as usize,
+    )
+}
+
+#[cfg(all(target_os = "freebsd", target_arch = "aarch64"))]
+fn read(machine: &libc::mcontext_t) -> ([usize; NAMES.len()], usize, usize) {
+    let general = &machine.mc_gpregs;
+    let sp = general.gp_sp as usize;
+    let mut registers = [sp; NAMES.len()];
+    for (register, value) in registers.iter_mut().zip(general.gp_x) {
+        *register = value as usize;
+    }
+    registers[30] = general.gp_lr as usize;
+    (registers, general.gp_elr as usize, sp)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 fn read(machine: &libc::mcontext_t) -> ([usize; NAMES.len()], usize, usize) {
     let sp = machine.sp as usize;
     let mut registers = [sp; NAMES.len()];
@@ -133,7 +172,11 @@ pub(crate) fn write_to(
         let _ = write_value(&mut line, value, sp);
     }
     let _ = write!(line, " {NAME_OF_PC}=");
-    let _ = write_value(&mut line, pc, sp);
+    // Without PIE the code can be below 4 GiB, where another register's value counts as a number.
+    let _ = match crate::compiled_frames::offset_in_code(pc) {
+        Some(offset) => write!(line, "code+{offset:#x}"),
+        None => write_value(&mut line, pc, sp),
+    };
     let _ = write!(line, "\nCode at {NAME_OF_PC}:");
     match code {
         Some((bytes, length)) => {
