@@ -1186,7 +1186,8 @@ pub mod fs {
 
                     let file_stat = file.stat()?;
                     symlink_buf = bun_paths::path_buffer_pool::get();
-                    symlink = bun_sys::get_fd_path(file.fd(), &mut symlink_buf)?;
+                    symlink =
+                        bun_sys::get_opened_path(file.fd(), absolute_path_c, &mut symlink_buf)?;
                     entry_stat.fd = opened
                         .filter(|_| store_fd && !self.need_to_close_files())
                         .map_or(existing_fd, bun_sys::CloseOnDrop::into_raw);
