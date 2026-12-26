@@ -572,7 +572,9 @@ pub(crate) fn get_main(global_this: &JSGlobalObject) -> JSValue {
             #[cfg(not(windows))]
             {
                 let mut path = bun_paths::path_buffer_pool::get();
-                let Ok(fdpath) = bun_sys::get_fd_path(fd, &mut path) else {
+                let Ok(fdpath) =
+                    bun_sys::get_opened_path(fd, &bun_paths::Path::from(main), &mut path)
+                else {
                     break 'use_resolved_path;
                 };
 

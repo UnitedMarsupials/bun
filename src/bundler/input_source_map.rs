@@ -82,7 +82,7 @@ impl<'a> Reader<'a> {
             0,
         )
         .ok()?;
-        if file.kind().ok()? != FileKind::File || !self.really_contains(&file)? {
+        if file.kind().ok()? != FileKind::File || !self.really_contains(&file, path)? {
             return None;
         }
 
@@ -95,9 +95,10 @@ impl<'a> Reader<'a> {
     }
 
     /// After following symbolic links.
-    fn really_contains(&self, file: &File) -> Option<bool> {
+    fn really_contains(&self, file: &File, path: &[u8]) -> Option<bool> {
         let mut buffer = bun_paths::path_buffer_pool::get();
-        let real_path = file.get_path(&mut buffer).ok()?;
+        let real_path =
+            &*bun_sys::get_opened_path(file.fd(), &Path::from(path), &mut buffer).ok()?;
         if bun_paths::strip_prefix(real_path, self.root).is_some() {
             return Some(true);
         }

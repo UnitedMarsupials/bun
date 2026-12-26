@@ -6882,7 +6882,7 @@ impl NodeFS {
                 };
                 let fd = file.fd();
 
-                let buf = match sys::get_fd_path(fd, &mut outbuf) {
+                let buf = match sys::get_opened_path(fd, path, &mut outbuf) {
                     Err(err) => return Err(err.with_path(path)),
                     Ok(buf_) => buf_,
                 };
