@@ -4,7 +4,7 @@
 
 use core::cell::{Cell, RefCell};
 
-use bun_io::{BufferedReader, IoEvent, Owner, PollTag, ReadResult};
+use bun_io::{BufferedReader, IoEvent, Owner, PollTag, ReadResult, ReaderFlags};
 use bun_sys::{self as sys, Fd};
 
 use crate::shell::interpreter::{
@@ -281,6 +281,9 @@ impl IOReader {
 
     fn on_reader_error(&self, interp: &ShellInterpreter, err: &sys::Error) {
         self.set_reading(false);
+        // A later listener gets a read, and an error, of its own. With the flag set its poll event would go unanswered.
+        self.reader
+            .update_flags(|flags| flags.remove(ReaderFlags::READ_FAILED));
         for r in self.take_readers() {
             // Re-derive a fresh SystemError per callee (see
             // IOWriter.on_error note).
