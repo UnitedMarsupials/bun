@@ -6493,6 +6493,34 @@ pub fn get_fd_path<'a>(fd: Fd, out: &'a mut bun_paths::PathBuffer) -> Maybe<&'a 
     }
 }
 
+/// The canonical path of `path`, which was opened as `fd`.
+///
+/// The kernel of FreeBSD remembers one name of a file, whichever was looked up last. `bun install`
+/// makes hard links, so [`get_fd_path`] may answer with the same file of another package.
+pub fn get_opened_path<'a>(
+    fd: Fd,
+    path: &ZStr,
+    out: &'a mut bun_paths::PathBuffer,
+) -> Maybe<&'a mut [u8]> {
+    #[cfg(target_os = "freebsd")]
+    {
+        let opened = fstat(fd)?;
+        if S::ISREG(opened.st_mode as Mode)
+            && opened.st_nlink > 1
+            && let Ok(len) = realpath(path, out).map(|real| real.len())
+            // `/dev/fd/3` stands for another file than the one it names.
+            && stat(ZStr::nul_terminate(&mut out.0, len)).is_ok_and(|named| {
+                named.st_dev == opened.st_dev && named.st_ino == opened.st_ino
+            })
+        {
+            return Ok(&mut out.0[..len]);
+        }
+    }
+    #[cfg(not(target_os = "freebsd"))]
+    let _ = path;
+    get_fd_path(fd, out)
+}
+
 /// [`get_fd_path`], returning an owned path.
 pub fn get_fd_path_owned(fd: Fd) -> Maybe<bun_paths::Path> {
     let mut buf = bun_paths::path_buffer_pool::get();
