@@ -6509,7 +6509,7 @@ pub fn get_opened_path<'a>(
             && opened.st_nlink > 1
             && let Ok(len) = realpath(path, out).map(|real| real.len())
             // `/dev/fd/3` stands for another file than the one it names.
-            && stat(ZStr::nul_terminate(&mut out.0, len)).is_ok_and(|named| {
+            && lstat(ZStr::nul_terminate(&mut out.0, len)).is_ok_and(|named| {
                 named.st_dev == opened.st_dev && named.st_ino == opened.st_ino
             })
         {
