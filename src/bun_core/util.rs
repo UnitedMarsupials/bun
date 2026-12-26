@@ -2279,7 +2279,11 @@ pub fn self_exe_path() -> crate::CrateResult<&'static ZStr> {
         // `current_exe()` fails on FreeBSD once the executable was deleted or an
         // upgrade has replaced it. The path that execve() used is still known.
         #[cfg(target_os = "freebsd")]
-        let path = path.or_else(|_| exec_path_from_auxv());
+        if path.is_err()
+            && let Some(path) = exec_path_from_auxv()
+        {
+            return Ok(path);
+        }
         let path = path.map_err(|_| crate::CrateError::Unexpected)?;
         // Symlink resolution: Rust's
         // `current_exe()` already resolves on Linux (`readlink /proc/self/exe`),
@@ -2327,8 +2331,7 @@ pub fn self_exe_path() -> crate::CrateResult<&'static ZStr> {
 
 /// The path of the executable at the time of execve(), whether or not it still exists.
 #[cfg(target_os = "freebsd")]
-fn exec_path_from_auxv() -> std::io::Result<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
+fn exec_path_from_auxv() -> Option<ZBox> {
     let mut buf = vec![0u8; libc::PATH_MAX as usize];
     // SAFETY: `buf` is writable for the length given.
     let errno = unsafe {
@@ -2339,14 +2342,10 @@ fn exec_path_from_auxv() -> std::io::Result<std::path::PathBuf> {
         )
     };
     if errno != 0 {
-        return Err(std::io::Error::from_raw_os_error(errno));
+        return None;
     }
-    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    if len == 0 {
-        return Err(std::io::ErrorKind::NotFound.into());
-    }
-    buf.truncate(len);
-    Ok(std::ffi::OsString::from_vec(buf).into())
+    buf.truncate(crate::strings::index_of_char_usize(&buf, 0)?);
+    (!buf.is_empty()).then(|| ZBox::from_vec_with_nul(buf))
 }
 
 // ── get_thread_count ──────────────────────────────────────────────────────
