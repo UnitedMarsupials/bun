@@ -2036,6 +2036,9 @@ describe.skipIf(!isPosix)("stdout pipe backpressure", () => {
       // have finished writing without the parent reading.
       expect(c.exitCode).toBeNull();
 
+      // The child may close before the await of "end" resumes this function.
+      const closed = once(c, "close");
+
       // Attach late and count every byte. Previously this reported 0.
       let got = 0;
       c.stdout!.on("data", chunk => {
@@ -2044,7 +2047,7 @@ describe.skipIf(!isPosix)("stdout pipe backpressure", () => {
       await once(c.stdout!, "end");
       expect(got).toBe(SIZE);
 
-      await once(c, "close");
+      await closed;
       expect(c.exitCode).toBe(0);
     } finally {
       c.kill();
