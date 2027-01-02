@@ -1573,7 +1573,9 @@ impl PipelineTask {
         // data. `None` falls back to the decoded size, which is the same pair
         // for every format that cannot scale.
         let mut source = if self.pipeline.resize.is_some() {
-            codecs::probe(input, self.max_pixels).ok().map(|p| (p.width, p.height))
+            codecs::probe(input, self.max_pixels)
+                .ok()
+                .map(|p| (p.width, p.height))
         } else {
             None
         };
