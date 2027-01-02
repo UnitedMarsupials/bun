@@ -23,13 +23,13 @@ pub(crate) use super::backend_coregraphics as system_backend;
 #[cfg(windows)]
 pub(crate) use super::backend_wic as system_backend;
 
-/// HEIC/HEIF decode on Linux via a dlopen'd system libheif (and,
+/// HEIC/HEIF decode on Linux and FreeBSD via a dlopen'd system libheif (and,
 /// transitively, whichever HEVC decoder it was built against — libde265 or
 /// ffmpeg). See `codec_heif.rs`. Nothing is linked: a host without libheif
 /// surfaces `UnsupportedOnPlatform`. Decode only — HEIC output needs an HEVC
 /// encoder.
 /// macOS/Windows decode HEIC through `system_backend`.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) use super::codec_heif as heif;
 
 /// `true` on platforms where `system_backend` is present.
@@ -103,7 +103,7 @@ pub(crate) enum Format {
     Png,
     Webp,
     /// Decode via `system_backend` on macOS/Windows, or a dlopen'd system
-    /// libheif on Linux (`codec_heif.rs`); without it installed
+    /// libheif on Linux and FreeBSD (`codec_heif.rs`); without it installed
     /// returns `UnsupportedOnPlatform`. No encoder outside macOS/Windows:
     /// writing HEIC needs an HEVC encoder, which Bun does not ship.
     Heic,
@@ -289,14 +289,14 @@ pub(crate) fn decode(bytes: &[u8], max_pixels: u64, hint: DecodeHint) -> Result<
             Some(d) => Ok(d),
             None => Err(Error::UnsupportedOnPlatform),
         },
-        // HEIC: ImageIO/WIC on macOS/Windows, dlopen'd libheif on Linux.
+        // HEIC: ImageIO/WIC on macOS/Windows, dlopen'd libheif on Linux and FreeBSD.
         // Same capability-fallback shape as BMP/GIF, so mac/win never reach
         // the dlopen — their backend answers first.
         Format::Heic => match decode_via_system(bytes, max_pixels)? {
             Some(d) => Ok(d),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             None => heif::decode(bytes, max_pixels),
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
             None => Err(Error::UnsupportedOnPlatform),
         },
         // BMP/GIF have static decoders so Linux (and `backend == .bun`) work;
@@ -398,7 +398,7 @@ pub(crate) fn probe(bytes: &[u8], max_pixels: u64) -> Result<Probe, Error> {
         Format::Tiff | Format::Heic | Format::Avif => {
             // libheif reads the dimensions from the container without running the
             // HEVC decode, so `metadata()` on an iPhone photo stays a box walk.
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             if fmt == Format::Heic {
                 let (width, height) = heif::probe(bytes, max_pixels)?;
                 return Ok(Probe {

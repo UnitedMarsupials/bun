@@ -1625,10 +1625,10 @@ impl PipelineTask {
                 codecs::Format::Bmp | codecs::Format::Tiff | codecs::Format::Gif => {
                     codecs::Format::Png
                 }
-                // Linux decodes HEIC (dlopen'd libheif) but cannot write it,
+                // Linux and FreeBSD decode HEIC (dlopen'd libheif) but cannot write it,
                 // so it is decode-only there and joins the rule above.
                 // macOS/Windows re-encode HEIC through the system backend.
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 codecs::Format::Heic => codecs::Format::Png,
                 f => f,
             },

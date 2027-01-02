@@ -1,13 +1,13 @@
-//! HEIC/HEIF decode on Linux through a dlopen'd system libheif.
+//! HEIC/HEIF decode on Linux and FreeBSD through a dlopen'd system libheif.
 //!
 //! macOS and Windows already decode HEIC through `system_backend`
-//! (ImageIO/WIC). Linux has no system backend, so `new Bun.Image(heic)` has
+//! (ImageIO/WIC). Those have no system backend, so `new Bun.Image(heic)` has
 //! been `ERR_IMAGE_FORMAT_UNSUPPORTED` there — which is where servers run and
 //! where iPhone uploads land (#44037). This routes that case to the host's
 //! libheif when one is installed, and keeps the old error when it is not.
 //!
 //! Bun links nothing. Every entry point is resolved with `dlsym` at first
-//! use, so a host without `libheif.so.1` behaves exactly as it does today and
+//! use, so a host without libheif behaves exactly as it does today and
 //! a minimal container does not have to carry an HEVC decoder it will never
 //! call.
 //!
@@ -23,6 +23,9 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use std::sync::OnceLock;
+
+use bun_core::{ZStr, zstr};
+use bun_sys::DynLib;
 
 use super::codecs;
 
@@ -128,8 +131,13 @@ struct Lib {
     profile_type: unsafe extern "C" fn(*const Handle) -> u32,
     profile_size: unsafe extern "C" fn(*const Handle) -> usize,
     profile_read: unsafe extern "C" fn(*const Handle, *mut c_void) -> HeifError,
-    decode_image:
-        unsafe extern "C" fn(*const Handle, *mut *mut Img, c_int, c_int, *const c_void) -> HeifError,
+    decode_image: unsafe extern "C" fn(
+        *const Handle,
+        *mut *mut Img,
+        c_int,
+        c_int,
+        *const c_void,
+    ) -> HeifError,
     image_release: unsafe extern "C" fn(*mut Img),
     plane_readonly: unsafe extern "C" fn(*const Img, c_int, *mut c_int) -> *const u8,
     /// The decoded frame's own dimensions, which the row copy checks the
@@ -138,18 +146,10 @@ struct Lib {
     image_height: unsafe extern "C" fn(*const Img, c_int) -> c_int,
 }
 
-/// The versioned name first: on Debian the bare `libheif.so` is in
-/// `libheif-dev`, which a container serving photo uploads has no reason to
-/// install, while `libheif.so.1` comes with the runtime package. The bare
-/// name is the fallback for a source build that installed no versioned one.
-///
-/// A future `libheif.so.2` is not listed, and deliberately: a SONAME bump is
-/// an ABI break, so the entry points below would have to be re-checked
-/// against it by a human before it could be trusted. Until someone does that,
-/// such a host gets `UnsupportedOnPlatform`, which is what it gets today.
-/// `major_version` is what keeps the bare-name fallback from being a hole in
-/// that reasoning.
-const SONAMES: [&core::ffi::CStr; 2] = [c"libheif.so.1", c"libheif.so"];
+/// The unversioned name follows the library through its updates. Some Linux
+/// distributions leave that link out of the package that programs run with,
+/// hence the other name.
+const NAMES: [&ZStr; 2] = [zstr!("libheif.so"), zstr!("libheif.so.1")];
 
 /// Only the 1.x series is known to match the signatures declared above.
 const SUPPORTED_MAJOR: u32 = 1;
@@ -168,61 +168,35 @@ fn load() -> Option<Lib> {
     // load group suffices, and RTLD_GLOBAL would promote every de265_* symbol
     // into the process scope to collide with native addons carrying their own
     // copy.
-    let mut handle: *mut c_void = core::ptr::null_mut();
-    for name in SONAMES {
-        // SAFETY: `name` is a 'static NUL-terminated C string.
-        handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW) };
-        if !handle.is_null() {
-            break;
+    // SAFETY: the library is made for programs to load, stays loaded, and the
+    // types are those that its header gives the symbols.
+    let lib = unsafe {
+        let library = NAMES
+            .iter()
+            .find_map(|name| DynLib::open_with_flags(name, libc::RTLD_NOW))?
+            .leak();
+        Lib {
+            // Older releases lack this one.
+            init: library.lookup_as(zstr!("heif_init")),
+            context_alloc: library.lookup_as(zstr!("heif_context_alloc"))?,
+            context_free: library.lookup_as(zstr!("heif_context_free"))?,
+            set_max_size: library.lookup_as(zstr!("heif_context_set_maximum_image_size_limit"))?,
+            read_mem: library.lookup_as(zstr!("heif_context_read_from_memory_without_copy"))?,
+            primary_handle: library.lookup_as(zstr!("heif_context_get_primary_image_handle"))?,
+            handle_release: library.lookup_as(zstr!("heif_image_handle_release"))?,
+            handle_width: library.lookup_as(zstr!("heif_image_handle_get_width"))?,
+            handle_height: library.lookup_as(zstr!("heif_image_handle_get_height"))?,
+            version_number: library.lookup_as(zstr!("heif_get_version_number"))?,
+            profile_type: library.lookup_as(zstr!("heif_image_handle_get_color_profile_type"))?,
+            profile_size: library
+                .lookup_as(zstr!("heif_image_handle_get_raw_color_profile_size"))?,
+            profile_read: library.lookup_as(zstr!("heif_image_handle_get_raw_color_profile"))?,
+            decode_image: library.lookup_as(zstr!("heif_decode_image"))?,
+            image_release: library.lookup_as(zstr!("heif_image_release"))?,
+            plane_readonly: library.lookup_as(zstr!("heif_image_get_plane_readonly"))?,
+            image_width: library.lookup_as(zstr!("heif_image_get_width"))?,
+            image_height: library.lookup_as(zstr!("heif_image_get_height"))?,
         }
-    }
-    if handle.is_null() {
-        return None;
-    }
-
-    // Never dlclose'd: the library stays mapped for the life of the process,
-    // which is what a decoder reachable from any WorkPool thread wants.
-    macro_rules! sym {
-        ($name:literal) => {{
-            // SAFETY: `handle` is a live dlopen handle and the name is a
-            // 'static NUL-terminated C string. The transmute is
-            // pointer-to-fn-pointer, guarded by the null check, to the
-            // signature libheif's header gives that symbol.
-            let p = unsafe { libc::dlsym(handle, concat!($name, "\0").as_ptr().cast()) };
-            if p.is_null() {
-                return None;
-            }
-            unsafe { core::mem::transmute(p) }
-        }};
-    }
-
-    // SAFETY: as in `sym!`; a null result is the "not present" case, which
-    // this one symbol tolerates rather than failing the whole load.
-    let init_ptr = unsafe { libc::dlsym(handle, c"heif_init".as_ptr()) };
-    let lib = Lib {
-        init: if init_ptr.is_null() {
-            None
-        } else {
-            // SAFETY: non-null, and this is `heif_init`'s signature.
-            Some(unsafe { core::mem::transmute(init_ptr) })
-        },
-        context_alloc: sym!("heif_context_alloc"),
-        context_free: sym!("heif_context_free"),
-        set_max_size: sym!("heif_context_set_maximum_image_size_limit"),
-        read_mem: sym!("heif_context_read_from_memory_without_copy"),
-        primary_handle: sym!("heif_context_get_primary_image_handle"),
-        handle_release: sym!("heif_image_handle_release"),
-        handle_width: sym!("heif_image_handle_get_width"),
-        handle_height: sym!("heif_image_handle_get_height"),
-        version_number: sym!("heif_get_version_number"),
-        profile_type: sym!("heif_image_handle_get_color_profile_type"),
-        profile_size: sym!("heif_image_handle_get_raw_color_profile_size"),
-        profile_read: sym!("heif_image_handle_get_raw_color_profile"),
-        decode_image: sym!("heif_decode_image"),
-        image_release: sym!("heif_image_release"),
-        plane_readonly: sym!("heif_image_get_plane_readonly"),
-        image_width: sym!("heif_image_get_width"),
-        image_height: sym!("heif_image_get_height"),
     };
     // The bare `libheif.so` above can resolve to any major version the host
     // happens to have. Loading one whose ABI these signatures were never
@@ -356,12 +330,12 @@ fn open_primary(bytes: &[u8], max_pixels: u64) -> Result<(Reader, u32, u32), cod
 /// Dimensions of the primary image without running the HEVC decode — the
 /// container parse alone, so `metadata()` on a 12 MP iPhone photo stays a box
 /// walk, as it is for every other format.
-pub fn probe(bytes: &[u8], max_pixels: u64) -> Result<(u32, u32), codecs::Error> {
+pub(crate) fn probe(bytes: &[u8], max_pixels: u64) -> Result<(u32, u32), codecs::Error> {
     let (_r, w, h) = open_primary(bytes, max_pixels)?;
     Ok((w, h))
 }
 
-pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<codecs::Decoded, codecs::Error> {
+pub(crate) fn decode(bytes: &[u8], max_pixels: u64) -> Result<codecs::Decoded, codecs::Error> {
     let (r, w, h) = open_primary(bytes, max_pixels)?;
     let lib = r.lib;
     let row = (w as usize) * 4;
@@ -434,7 +408,11 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<codecs::Decoded, codecs::
         // checked just above, and `out` has `len == row * h` bytes of spare
         // capacity.
         unsafe {
-            core::ptr::copy_nonoverlapping(plane.add(y * stride), out.as_mut_ptr().add(y * row), row);
+            core::ptr::copy_nonoverlapping(
+                plane.add(y * stride),
+                out.as_mut_ptr().add(y * row),
+                row,
+            );
         }
     }
     // SAFETY: the loop wrote every one of the `len` bytes.
@@ -475,10 +453,4 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<codecs::Decoded, codecs::
         height: h,
         icc_profile: icc,
     })
-}
-
-/// Whether a usable libheif was found; the tests skip rather than fail on a
-/// host without one.
-pub fn available() -> bool {
-    lib().is_some()
 }

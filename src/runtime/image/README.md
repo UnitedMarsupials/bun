@@ -17,7 +17,7 @@ off the JS thread.
 | `backend_wic.rs`                      | Windows WIC, COM                                                                                      | Windows-specific behaviour               |
 | `../bun.js/bindings/image_resize.cpp` | highway resize/rotate/flip/modulate kernels (`bun_image_*` C ABI)                                     | new filter, perf work                    |
 
-`heif` in `codecs.rs` is the same shape for one format: a re-export for Linux
+`heif` in `codecs.rs` is the same shape for one format: a re-export for Linux and FreeBSD
 of `codec_heif`, tried when the system backend is absent or declines.
 Nothing links against libheif — it is resolved with `dlsym` at first use, so a
 host without libheif keeps returning `UnsupportedOnPlatform` for HEIC, as Linux

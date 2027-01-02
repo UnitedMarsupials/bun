@@ -32,10 +32,10 @@ pub(crate) mod codec_bmp;
 #[path = "codec_gif.rs"]
 pub(crate) mod codec_gif;
 
-// HEIC/HEIF decode on Linux through a dlopen'd system libheif — see
+// HEIC/HEIF decode on Linux and FreeBSD through a dlopen'd system libheif — see
 // `codec_heif.rs`. macOS and Windows decode HEIC through their
 // `system_backend` instead.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[path = "codec_heif.rs"]
 pub(crate) mod codec_heif;
 
