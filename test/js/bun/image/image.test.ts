@@ -1,8 +1,7 @@
 import { S3Client } from "bun";
 import { estimateShallowMemoryUsageOf } from "bun:jsc";
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { bunEnv, bunExe, isMacOS, isWindows, tempDir } from "harness";
-import { spawnSync } from "node:child_process";
 import { closeSync, openSync, truncateSync } from "node:fs";
 import zlib from "node:zlib";
 import { join } from "path";
@@ -1094,9 +1093,9 @@ describe("Bun.Image", () => {
     // `skipIf` needs the answer before the tests are declared.
     const heicDecodes = (() => {
       if (isMacOS || isWindows) return false; // covered by the system backend
-      const r = spawnSync(
-        bunExe(),
-        [
+      const r = Bun.spawnSync({
+        cmd: [
+          bunExe(),
           "-e",
           `const b = Buffer.from(process.argv[1], "base64");
            new Bun.Image(b).png().bytes().then(
@@ -1105,9 +1104,10 @@ describe("Bun.Image", () => {
            );`,
           heic64x32.toString("base64"),
         ],
-        { env: bunEnv, stdio: ["ignore", "ignore", "ignore"] },
-      );
-      return r.status !== 2;
+        env: bunEnv,
+        stdio: ["ignore", "ignore", "ignore"],
+      });
+      return r.exitCode !== 2;
     })();
 
     describe.skipIf(!heicDecodes)("decode through dlopen'd libheif", () => {
