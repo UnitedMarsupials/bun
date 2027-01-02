@@ -383,4 +383,17 @@ if (typeof process !== "undefined") {
   fetch("https://example.com", { session: {} });
   // @ts-expect-error `true` does not name a proxy
   fetch("https://example.com", { proxy: true });
+  fetch("https://example.com", { tls: { ca: "ca", crl: Buffer.from("crl") } });
+  // @ts-expect-error crl takes PEM contents
+  fetch("https://example.com", { tls: { crl: 1 } });
+}
+
+// clone() returns the global Response / Request, with and without lib.dom
+{
+  const response: Response = new Response("hello").clone();
+  response.textStream();
+  response.headers.toJSON();
+
+  const request: Request = new Request("https://example.com").clone();
+  request.textStream();
 }
