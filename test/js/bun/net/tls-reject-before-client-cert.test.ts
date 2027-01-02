@@ -1,7 +1,7 @@
 // A client with rejectUnauthorized on must abort the TLS handshake when the
 // server's chain fails verification, before its own Certificate message goes
 // out. Otherwise a server the client then refuses still learns the client's
-// mTLS identity. node:tls already did this; these cover the other clients.
+// mTLS identity. node:tls already did this for the chain; these cover the other clients.
 //
 // Each mock server requests a client certificate, accepts any, and records
 // the peer CN on `secure`. The client pins ca2 while the server presents the
@@ -20,6 +20,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { tls as harnessTls, isWindows, tempDir } from "harness";
 import { randomUUID, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
+import https from "node:https";
 import net from "node:net";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
@@ -120,7 +121,7 @@ async function mtlsServer(opts: {
     });
     secure.on("secure", () => {
       const peer = secure.getPeerCertificate();
-      seen.peerCN = peer?.subject?.CN ?? "(none)";
+      seen.peerCN = (peer?.subject?.CN as string) ?? "(none)";
       opts.onSecure?.(secure);
     });
   });
@@ -129,7 +130,7 @@ async function mtlsServer(opts: {
     const upstream = net.connect(backend.port, "127.0.0.1");
     client.on("error", () => {});
     upstream.on("error", () => {});
-    client.on("data", chunk => {
+    client.on("data", (chunk: Buffer) => {
       fromClient = Buffer.concat([fromClient, chunk]);
       upstream.write(chunk);
     });
@@ -159,7 +160,9 @@ const httpOk = (socket: tls.TLSSocket) =>
   socket.on("data", () => socket.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
 
 // The handshake is all this test needs: drop the connection once it is done.
-const dropAfterHandshake = (socket: tls.TLSSocket) => socket.destroy();
+// Not inside 'secure': a TLS 1.2 server has not sent its Finished there yet,
+// and a destroy() in that callback turns the client down.
+const dropAfterHandshake = (socket: tls.TLSSocket) => setImmediate(() => socket.destroy());
 
 // Postgres: answer the 8-byte SSLRequest with "S", then TLS starts.
 const postgresPrelude = (socket: net.Socket) =>
@@ -362,8 +365,7 @@ describe.each(["TLSv1.3", "TLSv1.2"] as const)(
       await using srv = await mtlsServer({ maxVersion });
       const client = new RedisClient(`rediss://localhost:${srv.port}`, { tls: mtls, maxRetries: 0 } as any);
       const err = await settle(client.connect());
-      // connect() settles from the close event, not from the handshake verdict.
-      expect(err?.code).toBe("ERR_REDIS_CONNECTION_CLOSED");
+      expect(err?.code).toBe("DEPTH_ZERO_SELF_SIGNED_CERT");
       client.close();
       await srv.seen.closed;
       expect(srv.seen.peerCN).toBeNull();
@@ -545,9 +547,8 @@ describe.each(["TLSv1.3", "TLSv1.2"] as const)(
       await using srv = await mtlsServer({ identity: otherHost, maxVersion });
       const client = new RedisClient(`rediss://localhost:${srv.port}`, { tls: otherHostMtls, maxRetries: 0 } as any);
       const [err, commandErr] = await Promise.all([settle(client.connect()), settle(client.send("PING", []))]);
-      // connect() settles from the close event. The handshake verdict goes to
-      // the queued commands, and it is the one of the check after the handshake.
-      expect(err?.code).toBe("ERR_REDIS_CONNECTION_CLOSED");
+      // The verdict is the one of the check after the handshake.
+      expect(err).toBe(commandErr);
       expect({ code: commandErr?.code, message: commandErr?.message }).toEqual({
         code: "ERR_TLS_CERT_ALTNAME_INVALID",
         message: "Hostname/IP does not match certificate's altnames: Host: localhost",
@@ -906,6 +907,61 @@ describe.each(["TLSv1.3", "TLSv1.2"] as const)(
   },
 );
 
+// A checkServerIdentity function decides in JS, in the handshake callback. Under
+// TLS 1.3 the client's final flight, with its certificate, is still held at that
+// point, and the destroy() of the refusal drops it. Under TLS 1.2 the
+// certificate leaves before the server's Finished, in node too. The built-in
+// check also runs inside the handshake, so it covers TLS 1.2.
+// node-tls-connect.test.ts runs every route in node as well.
+describe.each(["TLSv1.3", "TLSv1.2"] as const)(
+  "%s: a node:tls client sends no client certificate to a server whose certificate names another host",
+  maxVersion => {
+    test("tls.connect", async () => {
+      await using srv = await mtlsServer({ identity: otherHost, maxVersion });
+      const err = await tlsOutcome(tls.connect({ host: "localhost", port: srv.port, ...otherHostMtls }));
+      expect(err?.code).toBe("ERR_TLS_CERT_ALTNAME_INVALID");
+      await srv.seen.closed;
+      expect(srv.seen.peerCN).toBeNull();
+      expect(srv.seen.clientTlsBytes).toBe(srv.seen.clientHelloBytes);
+    });
+
+    test.skipIf(maxVersion === "TLSv1.2")(
+      "tls.connect with a checkServerIdentity function that returns an Error",
+      async () => {
+        await using srv = await mtlsServer({ identity: otherHost, maxVersion });
+        const checkServerIdentity = () => Object.assign(new Error("not the pinned key"), { code: "ERR_PINNED_KEY" });
+        const err = await tlsOutcome(
+          tls.connect({
+            host: "localhost",
+            port: srv.port,
+            servername: "agent1",
+            ...otherHostMtls,
+            checkServerIdentity,
+          }),
+        );
+        expect(err?.code).toBe("ERR_PINNED_KEY");
+        await srv.seen.closed;
+        expect(srv.seen.peerCN).toBeNull();
+        expect(srv.seen.clientTlsBytes).toBe(srv.seen.clientHelloBytes);
+      },
+    );
+
+    test("https.request", async () => {
+      await using srv = await mtlsServer({ identity: otherHost, onSecure: httpOk, maxVersion });
+      const err = await new Promise<any>(resolve =>
+        https
+          .request({ host: "localhost", port: srv.port, agent: false, ...otherHostMtls }, () => resolve(null))
+          .on("error", resolve)
+          .end(),
+      );
+      expect(err?.code).toBe("ERR_TLS_CERT_ALTNAME_INVALID");
+      await srv.seen.closed;
+      expect(srv.seen.peerCN).toBeNull();
+      expect(srv.seen.clientTlsBytes).toBe(srv.seen.clientHelloBytes);
+    });
+  },
+);
+
 // The inline reject is installed only when the client's policy rejects a bad
 // chain. A client that accepts one must still complete the handshake, and
 // the server then sees the client certificate as before.
@@ -991,11 +1047,11 @@ describe("a client that accepts a bad chain still completes the handshake", () =
   });
 });
 
-// A host in IP shorthand is a name for these clients, as it is for
+// A host in IP shorthand is no address for these clients, as it is none for
 // tls.checkServerIdentity(). The native check asked ares_inet_pton, which reads
 // "0x7f000001" and "127.0.0.1/32" as 127.0.0.1, an address in the harness
 // certificate.
-describe("a rejecting client takes a host in IP shorthand for a name", () => {
+describe("a rejecting client takes a host in IP shorthand for no address", () => {
   const pinned = { ca: trustedCA };
   const certificate = new X509Certificate(serverCert).toLegacyObject();
   const mismatch = (host: string) => {
@@ -1004,7 +1060,7 @@ describe("a rejecting client takes a host in IP shorthand for a name", () => {
   };
 
   // "1.2.3.4" is an address, and it is not in the certificate.
-  test.each(["0x7f000001", "127.000.000.001", "127.0.0.1/32", "127.1", "::1/64", "1.2.3.4"])(
+  test.each(["0x7f000001", "127.000.000.001", "127.0.0.1/32", "127.1", "127.1...", "127\u30021", "::1/64", "1.2.3.4"])(
     "Bun.connect under %j",
     async serverName => {
       await using srv = await mtlsServer({});
