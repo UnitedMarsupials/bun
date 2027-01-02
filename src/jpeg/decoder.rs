@@ -27,20 +27,20 @@ pub struct Image {
 }
 
 pub struct Decoder<'a> {
-    segments: Segments<'a>,
-    frame: Frame,
+    pub(crate) segments: Segments<'a>,
+    pub(crate) frame: Frame,
     first_scan: Scan,
 }
 
 /// The position of a block in the image.
 #[derive(Clone, Copy)]
-struct Place {
-    component: usize,
-    x: usize,
-    y: usize,
+pub(crate) struct Place {
+    pub(crate) component: usize,
+    pub(crate) x: usize,
+    pub(crate) y: usize,
 }
 
-struct Coefficients {
+pub(crate) struct Coefficients {
     regions: Regions,
     /// These two are empty until a scan reaches its data.
     blocks: Vec<Block>,
@@ -53,7 +53,7 @@ impl Coefficients {
         start + y * stride + x
     }
 
-    fn blocks_from(&self, place: Place) -> &[Block] {
+    pub(crate) fn blocks_from(&self, place: Place) -> &[Block] {
         self.blocks.get(self.index(place)..).unwrap_or_default()
     }
 
@@ -141,9 +141,9 @@ impl Target<'_> {
 }
 
 /// A component keeps the table that is defined when its first scan starts.
-struct QuantTables {
-    tables: [Block; MAX_COMPONENTS],
-    is_set: [bool; MAX_COMPONENTS],
+pub(crate) struct QuantTables {
+    pub(crate) tables: [Block; MAX_COMPONENTS],
+    pub(crate) is_set: [bool; MAX_COMPONENTS],
 }
 
 impl QuantTables {
@@ -163,6 +163,15 @@ impl QuantTables {
         }
         Ok(())
     }
+}
+
+/// All scans of a file, decoded.
+pub(crate) struct Scans {
+    pub(crate) coefficients: Coefficients,
+    pub(crate) quant: QuantTables,
+    /// Some if the file leaves out so much that it is smoothed.
+    pub(crate) accuracy: Option<[Accuracy; MAX_COMPONENTS]>,
+    last_strip_with_data: usize,
 }
 
 impl<'a> Decoder<'a> {
@@ -201,8 +210,7 @@ impl<'a> Decoder<'a> {
             _ => self.segments.icc_profile()?,
         };
 
-        let is_only_scan = self.frame.process != Process::Progressive
-            && self.first_scan.components().len() == self.frame.components().len();
+        let is_only_scan = self.is_only_scan();
         if is_only_scan {
             self.frame.ignore_lone_sampling();
         }
@@ -221,6 +229,12 @@ impl<'a> Decoder<'a> {
             rgba: output.into_rgba()?,
             icc_profile,
         })
+    }
+
+    /// Whether the first scan of a file that is not progressive has all components.
+    pub(crate) fn is_only_scan(&self) -> bool {
+        self.frame.process != Process::Progressive
+            && self.first_scan.components().len() == self.frame.components().len()
     }
 
     // This and the next two are not inlined, so that only one at a time has its buffers on the stack.
@@ -374,6 +388,18 @@ impl<'a> Decoder<'a> {
     }
 
     fn decode_scans(&mut self, output: &mut Output) -> Result<()> {
+        let scans = self.read_scans(false)?;
+        scans.coefficients.transform(
+            &self.frame,
+            &scans.quant,
+            scans.accuracy.as_ref(),
+            scans.last_strip_with_data,
+            output,
+        )
+    }
+
+    /// Another scan after an `is_only_scan` is an error.
+    pub(crate) fn read_scans(&mut self, is_only_scan: bool) -> Result<Scans> {
         let frame = self.frame;
         let mcus = frame.size_in_mcus();
         let components = frame.components().iter().enumerate();
@@ -397,17 +423,19 @@ impl<'a> Decoder<'a> {
                 self.decode_sequential(&scan, Target::Coefficients(&mut all))?;
             }
             next = self.segments.next_scan(&frame)?;
+            if is_only_scan && next.is_some() {
+                return Err(Error::MarkerOutOfPlace);
+            }
         }
         all.nonzero = Vec::new();
 
         let used_tables = quant.tables.get(..frame.components().len());
         let accuracy = progress.accuracy(used_tables.unwrap_or_default());
-        all.transform(
-            &frame,
-            &quant,
-            accuracy.as_ref(),
+        Ok(Scans {
+            coefficients: all,
+            quant,
+            accuracy,
             last_strip_with_data,
-            output,
-        )
+        })
     }
 }

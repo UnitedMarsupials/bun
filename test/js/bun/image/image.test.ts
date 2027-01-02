@@ -375,8 +375,8 @@ describe("Bun.Image", () => {
 
   // A JPEG in, a JPEG out and nothing but geometry in between is done by
   // permuting DCT coefficients, not by resampling. 64×32 sources: both sides
-  // are whole 16×16 iMCUs at the 4:2:0 the encoder uses, so libjpeg-turbo
-  // accepts every transform as "perfect".
+  // are whole 16×16 iMCUs at the 4:2:0 the encoder uses, so no transform has
+  // to move a part of one.
   describe("lossless JPEG transforms", () => {
     // High-frequency, so two lossy round trips could not reproduce it.
     const noisePng = makePng(64, 32, (x, y) => {

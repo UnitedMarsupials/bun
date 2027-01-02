@@ -12,7 +12,7 @@ use core::hint::cold_path;
 const MCUS_IN_BATCH: usize = 16;
 
 /// For each symbol: its code, shifted to make room for the extra bits, and the length of both.
-struct SpacedCodes<const N: usize>([(u32, u32); N]);
+pub(crate) struct SpacedCodes<const N: usize>([(u32, u32); N]);
 
 impl<const N: usize> SpacedCodes<N> {
     #[expect(clippy::indexing_slicing, reason = "evaluated by the compiler")]
@@ -39,20 +39,23 @@ impl<const N: usize> SpacedCodes<N> {
 }
 
 /// DC and AC. 512, because the compiler only knows that a size fits in a byte.
-type BlockCodes = (SpacedCodes<16>, SpacedCodes<512>);
+pub(crate) type BlockCodes = (SpacedCodes<16>, SpacedCodes<512>);
 
-static LUMA_CODES: BlockCodes = (
-    SpacedCodes::new(&STANDARD_DC[0]),
-    SpacedCodes::new(&STANDARD_AC[0]),
-);
-static CHROMA_CODES: BlockCodes = (
-    SpacedCodes::new(&STANDARD_DC[1]),
-    SpacedCodes::new(&STANDARD_AC[1]),
-);
+/// For luma, then chroma.
+pub(crate) static STANDARD_CODES: [BlockCodes; 2] = [
+    (
+        SpacedCodes::new(&STANDARD_DC[0]),
+        SpacedCodes::new(&STANDARD_AC[0]),
+    ),
+    (
+        SpacedCodes::new(&STANDARD_DC[1]),
+        SpacedCodes::new(&STANDARD_AC[1]),
+    ),
+];
 
 /// Stores at least every 56 bits: two AC codes of up to 26, or one with EOB and the next DC code.
 #[inline(always)]
-fn write_block(
+pub(crate) fn write_block(
     (block, &[nonzero]): (&Block, &[u64; 1]),
     prediction: &mut i16,
     (dc, ac): &BlockCodes,
@@ -101,6 +104,7 @@ pub(crate) fn write_scan(out: &mut Vec<u8>, strips: &mut Strips<'_>) -> Result<(
     }
     write_scan_header(out, &[[1, 0x00], [2, 0x11], [3, 0x11]], [0, 63, 0])?;
 
+    let [luma_codes, chroma_codes] = &STANDARD_CODES;
     let (mcus, luma) = (strips.size_in_mcus(), strips.size_in_luma_blocks());
 
     let mut luma_blocks = [[[block::ZERO; 2]; MCUS_IN_BATCH]; 2];
@@ -128,17 +132,17 @@ pub(crate) fn write_scan(out: &mut Vec<u8>, strips: &mut Strips<'_>) -> Result<(
                     let pair = wrapped(blocks, mcu).iter().zip(wrapped(masks, mcu));
                     for (column, block) in pair.enumerate() {
                         if 2 * (first + mcu) + column < luma.wide && 2 * mcu_row + row < luma.high {
-                            write_block(block, &mut y, &LUMA_CODES, &mut bits, &mut buffer)?;
+                            write_block(block, &mut y, luma_codes, &mut bits, &mut buffer)?;
                         } else {
                             let filler = (&block::ZERO, &[0]);
-                            write_block(filler, &mut 0, &LUMA_CODES, &mut bits, &mut buffer)?;
+                            write_block(filler, &mut 0, luma_codes, &mut bits, &mut buffer)?;
                         }
                     }
                 }
                 let chroma_rows = chroma_blocks.iter().zip(&chroma_masks);
                 for ((blocks, masks), prediction) in chroma_rows.zip([&mut cb, &mut cr]) {
                     let block = (wrapped(blocks, mcu), wrapped(masks, mcu));
-                    write_block(block, prediction, &CHROMA_CODES, &mut bits, &mut buffer)?;
+                    write_block(block, prediction, chroma_codes, &mut bits, &mut buffer)?;
                 }
             }
         }

@@ -49,6 +49,17 @@ fn quant_table(standard: &[u8; 64], quality: u8) -> [u8; 64] {
     })
 }
 
+/// Writes nothing if the profile is too long for the format.
+pub(crate) fn write_icc_profile(out: &mut Vec<u8>, icc_profile: Option<&[u8]>) -> Result<()> {
+    let segments = icc_profile.unwrap_or_default().chunks(ICC_SEGMENT_LEN);
+    if let Ok(count) = u8::try_from(segments.len()) {
+        for (number, data) in (1..=count).zip(segments) {
+            write_segment(out, APP2, &[&ICC_PROFILE, &[number, count], data])?;
+        }
+    }
+    Ok(())
+}
+
 /// `quality` is from 1 to 100. Alpha is ignored, and so is a profile that is too long for the format.
 pub fn encode(
     rgba: &[u8],
@@ -70,12 +81,7 @@ pub fn encode(
     out.extend_from_slice(&[0xFF, SOI]);
     // Version 1.1, square pixels, no thumbnail.
     write_segment(&mut out, APP0, &[&JFIF, &[1, 1, 0, 0, 1, 0, 1, 0, 0]])?;
-    let icc_segments = icc_profile.unwrap_or_default().chunks(ICC_SEGMENT_LEN);
-    if let Ok(count) = u8::try_from(icc_segments.len()) {
-        for (number, data) in (1..=count).zip(icc_segments) {
-            write_segment(&mut out, APP2, &[&ICC_PROFILE, &[number, count], data])?;
-        }
-    }
+    write_icc_profile(&mut out, icc_profile)?;
     let quant = STANDARD_QUANT
         .each_ref()
         .map(|standard| quant_table(standard, quality));

@@ -41,7 +41,7 @@ pub(crate) enum ColorSpace {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Component {
-    id: u8,
+    pub(crate) id: u8,
     /// Sampling factors, from 1 to 4.
     pub(crate) h: usize,
     pub(crate) v: usize,
@@ -107,6 +107,15 @@ impl Frame {
 
     pub(crate) fn size_in_mcus(&self) -> Grid {
         self.size_in_units(1, 1)
+    }
+
+    /// With rows for columns.
+    pub(crate) fn transposed(mut self) -> Self {
+        (self.width, self.height) = (self.height, self.width);
+        for component in &mut self.components {
+            (component.h, component.v) = (component.v, component.h);
+        }
+        self
     }
 
     /// Makes a strip one row of blocks if there is one component. Only smoothing could tell.
@@ -179,7 +188,9 @@ pub(crate) struct Segments<'a> {
     pub(crate) tables: Tables,
     scans: u8,
     has_jfif: bool,
-    adobe_transform: Option<u8>,
+    /// Of the JFIF segment: the unit, then 16 bits each for the two directions.
+    pub(crate) density: [u8; 5],
+    pub(crate) adobe_transform: Option<u8>,
     icc: Vec<IccSegment<'a>>,
 }
 
@@ -203,6 +214,8 @@ impl<'a> Segments<'a> {
             },
             scans: 0,
             has_jfif: false,
+            // Square pixels.
+            density: [0, 0, 1, 0, 1],
             adobe_transform: None,
             icc: Vec::new(),
         })
@@ -425,7 +438,12 @@ impl<'a> Segments<'a> {
             return Ok(());
         };
         match marker {
-            APP0 if data.len() >= 14 && data.starts_with(&JFIF) => self.has_jfif = true,
+            APP0 if data.len() >= 14 && data.starts_with(&JFIF) => {
+                self.has_jfif = true;
+                if let Some(&density) = data.get(7..).and_then(<[u8]>::first_chunk) {
+                    self.density = density;
+                }
+            }
             APP14 if data.len() >= 12 && data.starts_with(&ADOBE) => {
                 self.adobe_transform = data.get(11).copied();
             }

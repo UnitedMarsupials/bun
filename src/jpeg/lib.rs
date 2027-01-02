@@ -1,4 +1,4 @@
-//! JPEG to and from 8-bit RGBA, for `Bun.Image`. It derives from libjpeg-turbo 3.2.0, so it is based in part on the work of the Independent JPEG Group (LICENSE.md).
+//! JPEG to and from 8-bit RGBA, and lossless rotation, for `Bun.Image`. It derives from libjpeg-turbo 3.2.0, so it is based in part on the work of the Independent JPEG Group (LICENSE.md).
 #![forbid(unsafe_code)]
 // Images come from anywhere and a panic aborts the process.
 #![deny(
@@ -34,11 +34,13 @@ mod sequential;
 mod sequential_encoder;
 mod smoothing;
 mod strips;
+mod transform;
 
 pub use decoder::{Decoder, Image};
 pub use encoder::encode;
 pub use error::{Error, Result};
 pub use header::Header;
+pub use transform::{Transform, Transformed};
 
 /// In a frame, and in a scan.
 const MAX_COMPONENTS: usize = 4;

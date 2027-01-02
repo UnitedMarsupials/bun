@@ -1,4 +1,4 @@
-//! JPEG decode/encode for `Bun.Image`, on `bun_jpeg`. Dispatch lives in codecs.rs; this file is the codec body.
+//! JPEG decode/encode/transform for `Bun.Image`, on `bun_jpeg`. Dispatch lives in codecs.rs; this file is the codec body.
 
 use super::codecs;
 
@@ -70,6 +70,25 @@ pub(crate) fn encode(
     icc_profile: Option<&[u8]>,
 ) -> Result<Vec<u8>, codecs::Error> {
     bun_jpeg::encode(rgba, w, h, quality, progressive, icc_profile).map_err(encode_error)
+}
+
+pub(crate) use bun_jpeg::Transform;
+
+/// Rotates or mirrors a JPEG by moving its DCT coefficients into a new stream, so the output holds the source's exact coefficients.
+/// Returns the JPEG and its dimensions.
+///
+/// `Ok(None)` is for what cannot be transformed without a loss, such as a size that is not a whole number of MCUs. The caller
+/// answers that by decoding and re-encoding.
+pub(crate) fn transform(
+    bytes: &[u8],
+    max_pixels: u64,
+    transform: Transform,
+) -> Result<Option<(Vec<u8>, u32, u32)>, codecs::Error> {
+    let decoder = bun_jpeg::Decoder::new(bytes).map_err(decode_error)?;
+    let bun_jpeg::Header { width, height } = decoder.header();
+    codecs::guard(width, height, max_pixels)?;
+    let transformed = decoder.transform(transform).map_err(decode_error)?;
+    Ok(transformed.map(|it| (it.file, it.width, it.height)))
 }
 
 const MAX_BISECTIONS: u8 = 5;

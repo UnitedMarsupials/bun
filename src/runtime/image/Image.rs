@@ -1552,12 +1552,11 @@ impl PipelineTask {
             let mut g = Symmetry::IDENTITY;
             if self.auto_orient {
                 let t = exif::read_jpeg(input).transform();
-                if t.flip {
-                    g = Symmetry::FLIP.after(g);
-                }
-                if t.flop {
-                    g = Symmetry::FLOP.after(g);
-                }
+                g = match t.mirror {
+                    Some(codecs::Mirror::Horizontal) => Symmetry::FLOP,
+                    Some(codecs::Mirror::Vertical) => Symmetry::FLIP,
+                    None => Symmetry::IDENTITY,
+                };
                 g = Symmetry::rotate(t.rotate).after(g);
             }
             g = Symmetry::rotate(self.pipeline.rotate).after(g);
@@ -1568,7 +1567,7 @@ impl PipelineTask {
                 g = Symmetry::FLOP.after(g);
             }
             // `None` is the identity; the re-encode below stands in as ever.
-            if let Some(op) = g.jpeg_xform() {
+            if let Some(op) = g.jpeg_transform() {
                 match codecs::jpeg::transform(input, self.max_pixels, op) {
                     Ok(Some((out, w, h))) => {
                         self.result = TaskResult::Encoded {
@@ -1951,7 +1950,7 @@ fn resolve_resize(r: Resize, sw: u32, sh: u32) -> (u32, u32) {
 /// One of the eight symmetries of a rectangle, in the normal form
 /// `mirror? ∘ rotate(90° × quarters)`. Every sequence of
 /// `.rotate()/.flip()/.flop()` and every EXIF orientation reduces to one, so
-/// a JPEG-only pipeline can hand libjpeg-turbo a single lossless transform.
+/// a JPEG-only pipeline can hand `bun_jpeg` a single lossless transform.
 #[derive(Clone, Copy)]
 struct Symmetry {
     /// Quarter-turns clockwise, applied before the mirror. Always < 4.
@@ -1999,16 +1998,16 @@ impl Symmetry {
     }
 
     /// The one lossless JPEG transform equal to this symmetry.
-    fn jpeg_xform(self) -> Option<codecs::jpeg::Xform> {
-        use codecs::jpeg::Xform;
+    fn jpeg_transform(self) -> Option<codecs::jpeg::Transform> {
+        use codecs::jpeg::Transform;
         Some(match (self.mirror, self.quarters) {
-            (false, 1) => Xform::Rot90,
-            (false, 2) => Xform::Rot180,
-            (false, 3) => Xform::Rot270,
-            (true, 0) => Xform::Hflip,
-            (true, 1) => Xform::Transpose,
-            (true, 2) => Xform::Vflip,
-            (true, 3) => Xform::Transverse,
+            (false, 1) => Transform::Rotate90,
+            (false, 2) => Transform::Rotate180,
+            (false, 3) => Transform::Rotate270,
+            (true, 0) => Transform::MirrorHorizontally,
+            (true, 1) => Transform::Transpose,
+            (true, 2) => Transform::MirrorVertically,
+            (true, 3) => Transform::Transverse,
             _ => return None,
         })
     }

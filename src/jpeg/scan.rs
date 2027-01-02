@@ -5,7 +5,7 @@ use crate::header::{Frame, Grid, Process, Scan};
 use crate::{Error, MAX_COMPONENTS, Result, wrapped, wrapped_mut};
 use core::ops::Range;
 
-const MAX_BLOCKS_IN_MCU: usize = 10;
+pub(crate) const MAX_BLOCKS_IN_MCU: usize = 10;
 /// In a progressive scan (ITU-T T.81, table B.3).
 const MAX_AL: u8 = 13;
 
