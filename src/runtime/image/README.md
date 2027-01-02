@@ -22,7 +22,7 @@ compiles away. On macOS/Windows the backend is tried first; it returns
 a `BackendUnavailable` error for anything it can't do (palette PNG, lossless
 WebP, dlopen miss) and the static path takes over.
 
-`raw` in `codecs.rs` is a re-export of `codec_raw` for Linux, tried for
+`raw` in `codecs.rs` is a re-export of `codec_raw` for Linux and FreeBSD, tried for
 `Format::Tiff`. Nothing links against LibRaw — it is resolved with `dlsym` at first
 use — and LibRaw answers `LIBRAW_FILE_UNSUPPORTED` for an ordinary TIFF, so both a
 missing library and a non-raw TIFF keep returning `UnsupportedOnPlatform`.

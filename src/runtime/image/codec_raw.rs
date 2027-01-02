@@ -1,8 +1,8 @@
-//! Camera raw decode on Linux through a dlopen'd system LibRaw.
+//! Camera raw decode on Linux and FreeBSD through a dlopen'd system LibRaw.
 //!
 //! A NEF, CR2, ARW or DNG is a TIFF container, so `Format::sniff` already
 //! calls it `Tiff` — and `Tiff` has no decoder outside macOS/Windows, so
-//! `new Bun.Image(nef)` is `ERR_IMAGE_FORMAT_UNSUPPORTED` on Linux. This
+//! `new Bun.Image(nef)` is `ERR_IMAGE_FORMAT_UNSUPPORTED` elsewhere. This
 //! routes that case to the host's LibRaw when one is installed, which turns
 //! the sensor mosaic into RGB the way every raw converter does.
 //!
@@ -31,6 +31,9 @@
 
 use core::ffi::{c_int, c_void};
 use std::sync::OnceLock;
+
+use bun_core::{ZStr, zstr};
+use bun_sys::DynLib;
 
 use super::codecs;
 use super::exif;
@@ -92,23 +95,18 @@ struct Lib {
     version_number: unsafe extern "C" fn() -> c_int,
 }
 
-/// LibRaw bumps its SONAME every release, so unlike libheif there is no one
-/// name to ask for: 0.20 is `.20`, 0.21 `.23`, 0.22 `.25`. Newest first, then
-/// the `-dev` symlink for source builds. Each miss is one failed lookup, once
-/// per process.
-///
-/// That last entry can resolve to any version the host has, including one
-/// released after this list was written, so `major_version` below decides
-/// whether to keep it.
-const SONAMES: [&core::ffi::CStr; 8] = [
-    c"libraw_r.so.25",
-    c"libraw_r.so.24",
-    c"libraw_r.so.23",
-    c"libraw_r.so.22",
-    c"libraw_r.so.21",
-    c"libraw_r.so.20",
-    c"libraw_r.so.19",
-    c"libraw_r.so",
+/// The unversioned name follows the library through its updates. Some Linux
+/// distributions leave that link out of the package that programs run with,
+/// hence the other names, one for each release.
+const NAMES: [&ZStr; 8] = [
+    zstr!("libraw_r.so"),
+    zstr!("libraw_r.so.25"),
+    zstr!("libraw_r.so.24"),
+    zstr!("libraw_r.so.23"),
+    zstr!("libraw_r.so.22"),
+    zstr!("libraw_r.so.21"),
+    zstr!("libraw_r.so.20"),
+    zstr!("libraw_r.so.19"),
 ];
 
 /// LibRaw has only ever shipped 0.x; these signatures were checked against
@@ -122,54 +120,37 @@ fn lib() -> Option<&'static Lib> {
 }
 
 fn load() -> Option<Lib> {
-    let mut handle: *mut c_void = core::ptr::null_mut();
-    for name in SONAMES {
-        // SAFETY: `name` is a 'static NUL-terminated C string.
-        handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW) };
-        if !handle.is_null() {
-            break;
+    // SAFETY: the library is made for programs to load, stays loaded, and the
+    // types are those that its header gives the symbols.
+    let lib = unsafe {
+        let library = NAMES
+            .iter()
+            .find_map(|name| DynLib::open_with_flags(name, libc::RTLD_NOW))?
+            .leak();
+        Lib {
+            init: library.lookup_as(zstr!("libraw_init"))?,
+            close: library.lookup_as(zstr!("libraw_close"))?,
+            open_buffer: library.lookup_as(zstr!("libraw_open_buffer"))?,
+            unpack: library.lookup_as(zstr!("libraw_unpack"))?,
+            dcraw_process: library.lookup_as(zstr!("libraw_dcraw_process"))?,
+            make_mem_image: library.lookup_as(zstr!("libraw_dcraw_make_mem_image"))?,
+            clear_mem: library.lookup_as(zstr!("libraw_dcraw_clear_mem"))?,
+            get_iwidth: library.lookup_as(zstr!("libraw_get_iwidth"))?,
+            get_iheight: library.lookup_as(zstr!("libraw_get_iheight"))?,
+            get_cam_mul: library.lookup_as(zstr!("libraw_get_cam_mul"))?,
+            set_user_mul: library.lookup_as(zstr!("libraw_set_user_mul"))?,
+            set_output_bps: library.lookup_as(zstr!("libraw_set_output_bps"))?,
+            set_output_color: library.lookup_as(zstr!("libraw_set_output_color"))?,
+            set_bright: library.lookup_as(zstr!("libraw_set_bright"))?,
+            set_no_auto_bright: library.lookup_as(zstr!("libraw_set_no_auto_bright"))?,
+            set_dataerror_handler: library.lookup_as(zstr!("libraw_set_dataerror_handler"))?,
+            version_number: library.lookup_as(zstr!("libraw_versionNumber"))?,
         }
-    }
-    if handle.is_null() {
-        return None;
-    }
-    macro_rules! sym {
-        ($name:literal) => {{
-            // SAFETY: `handle` is a live dlopen handle and the name is a
-            // 'static NUL-terminated C string. The transmute is
-            // pointer-to-fn-pointer, guarded by the null check, to the
-            // signature `libraw.h` gives that symbol.
-            let p = unsafe { libc::dlsym(handle, concat!($name, "\0").as_ptr().cast()) };
-            if p.is_null() {
-                return None;
-            }
-            unsafe { core::mem::transmute(p) }
-        }};
-    }
-    let lib = Lib {
-        init: sym!("libraw_init"),
-        close: sym!("libraw_close"),
-        open_buffer: sym!("libraw_open_buffer"),
-        unpack: sym!("libraw_unpack"),
-        dcraw_process: sym!("libraw_dcraw_process"),
-        make_mem_image: sym!("libraw_dcraw_make_mem_image"),
-        clear_mem: sym!("libraw_dcraw_clear_mem"),
-        get_iwidth: sym!("libraw_get_iwidth"),
-        get_iheight: sym!("libraw_get_iheight"),
-        get_cam_mul: sym!("libraw_get_cam_mul"),
-        set_user_mul: sym!("libraw_set_user_mul"),
-        set_output_bps: sym!("libraw_set_output_bps"),
-        set_output_color: sym!("libraw_set_output_color"),
-        set_bright: sym!("libraw_set_bright"),
-        set_no_auto_bright: sym!("libraw_set_no_auto_bright"),
-        set_dataerror_handler: sym!("libraw_set_dataerror_handler"),
-        version_number: sym!("libraw_versionNumber"),
     };
-    // The bare `libraw_r.so` above resolves to whatever the host has, which
-    // with a SONAME that moves every release is quite likely something newer
-    // than this list. LibRaw has only ever shipped 0.x; a 1.0 would be the
-    // point to re-check `libraw_processed_image_t`, the one layout mirrored
-    // here, so refuse it rather than read a struct that may have moved.
+    // `libraw_r.so` can be newer than this file. LibRaw has only ever shipped
+    // 0.x; a 1.0 would be the point to re-check `libraw_processed_image_t`, the
+    // one layout mirrored here, so refuse it rather than read a struct that may
+    // have moved.
     // SAFETY: just resolved; takes no arguments and only reads a constant.
     if ((unsafe { (lib.version_number)() } >> 16) & 0xFF) != SUPPORTED_MAJOR {
         return None;
@@ -262,12 +243,12 @@ fn open(bytes: &[u8], max_pixels: u64) -> Result<(Raw, u32, u32), codecs::Error>
 }
 
 /// The developed dimensions, without demosaicing.
-pub fn probe(bytes: &[u8], max_pixels: u64) -> Result<(u32, u32), codecs::Error> {
+pub(crate) fn probe(bytes: &[u8], max_pixels: u64) -> Result<(u32, u32), codecs::Error> {
     let (_r, w, h) = open(bytes, max_pixels)?;
     Ok((w, h))
 }
 
-pub fn decode(
+pub(crate) fn decode(
     bytes: &[u8],
     max_pixels: u64,
     hint: codecs::DecodeHint,
@@ -355,8 +336,8 @@ pub fn decode(
     let mut out: Vec<u8> = Vec::new();
     out.try_reserve_exact(len)
         .map_err(|_| codecs::Error::OutOfMemory)?;
-    for px in rgb.chunks_exact(3) {
-        out.extend_from_slice(&[px[0], px[1], px[2], 0xFF]);
+    for &[r, g, b] in rgb.as_chunks().0 {
+        out.extend_from_slice(&[r, g, b, 0xFF]);
     }
 
     Ok(codecs::Decoded {
@@ -367,10 +348,4 @@ pub fn decode(
         // the bytes already mean what an untagged image means.
         icc_profile: None,
     })
-}
-
-/// Whether a usable LibRaw was found; the tests skip rather than fail on a
-/// host without one.
-pub fn available() -> bool {
-    lib().is_some()
 }

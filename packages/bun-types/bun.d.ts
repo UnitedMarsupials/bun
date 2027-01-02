@@ -10499,7 +10499,7 @@ declare module "bun" {
      * Branch on these instead of parsing the message.
      *
      * - `ERR_IMAGE_FORMAT_UNSUPPORTED` — the requested format isn't available
-     *   on this *machine* (HEIC/AVIF without the OS codec; TIFF on Linux,
+     *   on this *machine* (HEIC/AVIF without the OS codec; TIFF on Linux and FreeBSD,
      *   unless it is a camera raw and the system LibRaw is installed).
      *   Catch this to fall back to a portable format.
      * - `ERR_IMAGE_TOO_MANY_PIXELS` — header dimensions or resize output
@@ -10568,7 +10568,7 @@ declare module "bun" {
       autoOrient?: boolean;
       /**
        * Camera raw development. Only consulted for a camera raw input
-       * (NEF/CR2/ARW/DNG, decoded on Linux through the system LibRaw);
+       * (NEF/CR2/ARW/DNG, decoded on Linux and FreeBSD through the system LibRaw);
        * ignored for every other format.
        */
       raw?: {

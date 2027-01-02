@@ -1919,7 +1919,7 @@ describe("decode-only formats (BMP / TIFF / GIF)", () => {
       // Truncated: the header still identifies, the sensor data runs out.
       // LibRaw's default data-error callback prints to stderr here, so the
       // decoder replaces it; the error arrives through the return value.
-      await expect(new Bun.Image(bytes.slice(0, 1 << 17)).png().bytes()).rejects.toMatchObject({
+      await expect(new Bun.Image(bytes.slice(0, bytes.length >> 1)).png().bytes()).rejects.toMatchObject({
         code: "ERR_IMAGE_DECODE_FAILED",
       });
     });

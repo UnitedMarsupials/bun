@@ -14,12 +14,12 @@ pub(crate) use super::codec_jpeg as jpeg;
 pub(crate) use super::codec_png as png;
 pub(crate) use super::codec_webp as webp;
 
-/// Camera raw decode on Linux via a dlopen'd system LibRaw. NEF,
+/// Camera raw decode on Linux and FreeBSD via a dlopen'd system LibRaw. NEF,
 /// CR2, ARW and DNG are TIFF containers, so they arrive here as
 /// `Format::Tiff`; see `codec_raw.rs`. Nothing is linked, and a host without
 /// LibRaw — or an ordinary TIFF, which LibRaw declines — surfaces
 /// `UnsupportedOnPlatform`.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) use super::codec_raw as raw;
 
 /// Optional OS-native backend. Absent on Linux (and any platform we haven't
@@ -275,7 +275,7 @@ pub(crate) struct DecodeHint {
 pub(crate) fn decode(bytes: &[u8], max_pixels: u64, hint: DecodeHint) -> Result<Decoded, Error> {
     let fmt = Format::sniff(bytes).ok_or(Error::UnknownFormat)?;
     // There is no system backend to try first on these.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if fmt == Format::Tiff {
         return raw::decode(bytes, max_pixels, hint);
     }
@@ -356,7 +356,7 @@ pub(crate) struct Probe {
 pub(crate) fn probe(bytes: &[u8], max_pixels: u64) -> Result<Probe, Error> {
     let fmt = Format::sniff(bytes).ok_or(Error::UnknownFormat)?;
     // LibRaw identifies a file without reading the sensor's data.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if fmt == Format::Tiff {
         let (width, height) = raw::probe(bytes, max_pixels)?;
         return Ok(Probe {
